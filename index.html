@@ -205,6 +205,9 @@
               <option value="product">제품 세트 (Product)</option>
               <option value="sphere">라이팅 구체 (Test)</option>
             </select>
+            <button id="btnChangePortrait" class="chip-btn accent-chip" type="button" title="내 증명사진·누끼 사진으로 인물 교체">
+              👤 인물 사진 변경
+            </button>
           </div>
 
           <div class="toolbar-group">
@@ -338,7 +341,10 @@
               </div>
               <div class="setlist-static-row">
                 <span>🧍 Subject</span>
-                <span id="setlistSubjSummary" class="muted">인물 모델</span>
+                <span class="setlist-subj-wrap">
+                  <span id="setlistSubjSummary" class="muted">기본 모델 (20대 한국인)</span>
+                  <button id="btnSetlistChangePortrait" class="mini-link-btn" type="button">사진 변경</button>
+                </span>
               </div>
               <div id="setlistLights" class="setlist-lights"></div>
             </div>
@@ -488,6 +494,73 @@
         <div class="modal-footer-right">
           <button class="btn btn-ghost" data-close-modal="detailModal" type="button">닫기</button>
           <button id="btnDetailOpenStudio" class="btn btn-accent" type="button">3D 스튜디오에서 열기 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= CUSTOM PORTRAIT MODEL MODAL ================= -->
+  <div id="portraitModal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2>인물 모델 변경 · 내 사진 대입하기</h2>
+          <p class="modal-sub">사람마다 어울리는 빛이 달라요. 원하는 인물 사진으로 조명 분위기를 바로 테스트해 보세요.</p>
+        </div>
+        <button class="modal-close" data-close-modal="portraitModal" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="guide-callout">
+          <strong>📌 어떤 사진을 넣으면 가장 자연스러울까요?</strong>
+          <ul>
+            <li><strong>가장 추천:</strong> 배경이 투명하게 빠진 <strong>PNG 누끼 사진</strong> (정면 상반신 또는 증명사진)</li>
+            <li><strong>일반 증명사진도 OK:</strong> 흰색·회색·하늘색 등 <strong>깔끔한 단색 배경</strong> 사진이면 아래 <em>배경 자동 제거</em>로 바로 적용할 수 있어요.</li>
+            <li><strong>조명 팁:</strong> 강한 그림자 없이 고르게 찍힌 정면 사진일수록 3D 조명 색감과 음영이 자연스럽게 표현됩니다.</li>
+          </ul>
+        </div>
+
+        <div class="portrait-upload-grid">
+          <div class="portrait-preview-box">
+            <span class="compare-label">적용 미리보기 (어두운 배경 기준)</span>
+            <div class="portrait-canvas-stage">
+              <canvas id="portraitCutoutCanvas" width="240" height="300"></canvas>
+            </div>
+            <span id="portraitDetectStatus" class="portrait-status">현재: 기본 모델 (20대 한국인)</span>
+          </div>
+
+          <div class="portrait-controls-col">
+            <div class="field-group">
+              <label for="portraitFileInput">인물 사진 선택 (PNG / JPG / WebP)</label>
+              <label for="portraitFileInput" class="upload-drop-btn">
+                📁 증명사진 · 누끼 PNG 불러오기
+              </label>
+              <input id="portraitFileInput" type="file" accept="image/*" hidden />
+            </div>
+
+            <div class="field-group">
+              <label class="check-row">
+                <input id="chkAutoRemoveBg" type="checkbox" checked />
+                <span>단색 배경 자동 제거 (증명사진용)</span>
+              </label>
+              <small class="help-text">이미 배경이 투명한 PNG라면 원본 투명도를 그대로 유지합니다.</small>
+            </div>
+
+            <div class="field-group">
+              <div class="label-split">
+                <label for="rangeBgTolerance">배경 제거 강도 (허용치)</label>
+                <span id="valBgTolerance" class="num-val">38</span>
+              </div>
+              <input id="rangeBgTolerance" type="range" min="15" max="85" step="1" value="38" />
+              <small class="help-text">가장자리에 배경색이 남으면 값을 높이고, 옷/피부가 지워지면 낮춰주세요.</small>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnResetDefaultPortrait" class="btn btn-ghost" type="button">기본 20대 한국인 모델로 복원</button>
+        <div class="modal-footer-right">
+          <button class="btn btn-ghost" data-close-modal="portraitModal" type="button">취소</button>
+          <button id="btnApplyPortrait" class="btn btn-accent" type="button">스튜디오에 인물 적용</button>
         </div>
       </div>
     </div>

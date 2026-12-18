@@ -13,9 +13,16 @@ import {
 } from "./presets.js";
 import { Studio3DEngine } from "./studio3d.js";
 import { TopviewController, renderTopviewDataUrl } from "./topview.js";
+import {
+  detectHasTransparency,
+  loadImage,
+  processPortraitCutout,
+} from "./portrait-relight.js";
 
 const STORAGE_KEY = "lighting_archive_user_items_v1";
 const OVERRIDE_PHOTOS_KEY = "lighting_archive_photo_overrides_v1";
+const CUSTOM_PORTRAIT_KEY = "lighting_archive_custom_portrait_v1";
+const DEFAULT_PORTRAIT_URL = "./assets/model-korean-female.png";
 
 function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -41,6 +48,9 @@ let activeFilterTag = "all";
 let activeShelfFilter = "all";
 let activeDetailItem = null;
 let pendingCustomPhotoDataUrl = null;
+let pendingPortraitImg = null;
+let pendingPortraitCanvas = null;
+let pendingPortraitName = "기본 모델 (20대 한국인)";
 
 // ================= DOM REFERENCES =================
 const $ = (id) => document.getElementById(id);
@@ -144,6 +154,17 @@ const els = {
   btnDetailDelete: $("btnDetailDelete"),
   btnDetailOpenStudio: $("btnDetailOpenStudio"),
 
+  // Portrait modal
+  portraitModal: $("portraitModal"),
+  portraitCutoutCanvas: $("portraitCutoutCanvas"),
+  portraitDetectStatus: $("portraitDetectStatus"),
+  portraitFileInput: $("portraitFileInput"),
+  chkAutoRemoveBg: $("chkAutoRemoveBg"),
+  rangeBgTolerance: $("rangeBgTolerance"),
+  valBgTolerance: $("valBgTolerance"),
+  btnResetDefaultPortrait: $("btnResetDefaultPortrait"),
+  btnApplyPortrait: $("btnApplyPortrait"),
+
   toast: $("toast"),
 };
 
@@ -229,6 +250,7 @@ const studio = new Studio3DEngine({
   },
   onReady: () => {
     els.studioLoadingBadge.style.display = "none";
+    restoreSavedCustomPortrait();
   },
 });
 
@@ -347,7 +369,10 @@ function renderSetlist() {
   const c = state.camera;
   els.setlistCamSummary.textContent = `${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso}`;
   els.setlistBgSummary.textContent = BACKDROP_COLORS[state.backdrop]?.label || state.backdrop;
-  els.setlistSubjSummary.textContent = SUBJECT_LABELS[state.subject] || state.subject;
+  els.setlistSubjSummary.textContent =
+    state.subject === "portrait"
+      ? studio.portraitMeta?.name || "기본 모델 (20대 한국인)"
+      : SUBJECT_LABELS[state.subject] || state.subject;
 
   els.setlistLights.innerHTML = "";
   for (const light of state.lights) {
@@ -748,10 +773,76 @@ function bindEvents() {
       $(btn.dataset.closeModal).hidden = true;
     });
   });
-  [els.saveArchiveModal, els.detailModal].forEach((backdrop) => {
+  [els.saveArchiveModal, els.detailModal, els.portraitModal].forEach((backdrop) => {
     backdrop.addEventListener("click", (e) => {
       if (e.target === backdrop) backdrop.hidden = true;
     });
+  });
+
+  // Custom Portrait Modal bindings
+  $("btnChangePortrait").addEventListener("click", openPortraitModal);
+  $("btnSetlistChangePortrait").addEventListener("click", openPortraitModal);
+
+  els.portraitFileInput.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        pendingPortraitImg = await loadImage(reader.result);
+        pendingPortraitName = file.name.replace(/\.[^.]+$/, "");
+        const hasAlpha = detectHasTransparency(pendingPortraitImg);
+        els.chkAutoRemoveBg.checked = !hasAlpha;
+        refreshPortraitModalPreview(hasAlpha);
+      } catch {
+        showToast("이미지를 불러오지 못했습니다. PNG 또는 JPG 파일을 선택해 주세요.");
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  });
+
+  els.chkAutoRemoveBg.addEventListener("change", () => refreshPortraitModalPreview());
+  els.rangeBgTolerance.addEventListener("input", () => {
+    els.valBgTolerance.textContent = els.rangeBgTolerance.value;
+    refreshPortraitModalPreview();
+  });
+
+  els.btnApplyPortrait.addEventListener("click", () => {
+    if (!pendingPortraitCanvas) {
+      els.portraitModal.hidden = true;
+      return;
+    }
+    studio.setPortraitFromCanvas(pendingPortraitCanvas, pendingPortraitName);
+    state.subject = "portrait";
+    renderedThumbCache.clear();
+    try {
+      const savedDataUrl = pendingPortraitCanvas.toDataURL("image/png");
+      localStorage.setItem(
+        CUSTOM_PORTRAIT_KEY,
+        JSON.stringify({ name: pendingPortraitName, dataUrl: savedDataUrl })
+      );
+    } catch {
+      // Ignore quota overflow for very large PNGs; still active in session
+    }
+    els.portraitModal.hidden = true;
+    syncAll();
+    showToast(`"${pendingPortraitName}" 인물이 스튜디오에 적용되었어요!`);
+  });
+
+  els.btnResetDefaultPortrait.addEventListener("click", async () => {
+    localStorage.removeItem(CUSTOM_PORTRAIT_KEY);
+    pendingPortraitImg = null;
+    pendingPortraitCanvas = null;
+    await studio.setPortraitFromUrl(DEFAULT_PORTRAIT_URL, {
+      removeBg: false,
+      name: "기본 모델 (20대 한국인)",
+    });
+    state.subject = "portrait";
+    renderedThumbCache.clear();
+    els.portraitModal.hidden = true;
+    syncAll();
+    showToast("기본 20대 한국인 모델로 복원되었어요!");
   });
 
   // Detail modal buttons
@@ -975,6 +1066,67 @@ function bindEvents() {
   });
 
   window.addEventListener("resize", () => topview.render());
+}
+
+// ================= CUSTOM PORTRAIT MODAL HELPERS =================
+function drawCanvasToPreview(srcCanvas) {
+  const dst = els.portraitCutoutCanvas;
+  const ctx = dst.getContext("2d");
+  ctx.clearRect(0, 0, dst.width, dst.height);
+  if (!srcCanvas) return;
+  const scale = Math.min(dst.width / srcCanvas.width, dst.height / srcCanvas.height);
+  const w = Math.round(srcCanvas.width * scale);
+  const h = Math.round(srcCanvas.height * scale);
+  const x = Math.round((dst.width - w) / 2);
+  const y = Math.round((dst.height - h) / 2);
+  ctx.drawImage(srcCanvas, x, y, w, h);
+}
+
+function openPortraitModal() {
+  pendingPortraitImg = null;
+  pendingPortraitCanvas = null;
+  els.valBgTolerance.textContent = els.rangeBgTolerance.value;
+  drawCanvasToPreview(studio.portraitCanvas);
+  els.portraitDetectStatus.textContent = `현재: ${studio.portraitMeta?.name || "기본 모델 (20대 한국인)"}`;
+  els.portraitModal.hidden = false;
+}
+
+function refreshPortraitModalPreview(knownAlpha = null) {
+  if (!pendingPortraitImg) return;
+  const removeBg = els.chkAutoRemoveBg.checked;
+  const tolerance = Number(els.rangeBgTolerance.value);
+  const { canvas, alreadyTransparent } = processPortraitCutout(pendingPortraitImg, {
+    removeBg,
+    tolerance,
+    maxWidth: 640,
+  });
+  pendingPortraitCanvas = canvas;
+  drawCanvasToPreview(canvas);
+  const isAlpha = knownAlpha ?? alreadyTransparent;
+  if (isAlpha) {
+    els.portraitDetectStatus.textContent = `✅ 투명 PNG 누끼 감지됨 (${pendingPortraitName})`;
+  } else if (removeBg) {
+    els.portraitDetectStatus.textContent = `✨ 단색 배경 자동 제거 적용 중 (강도 ${tolerance})`;
+  } else {
+    els.portraitDetectStatus.textContent = `원본 이미지 그대로 사용 (${pendingPortraitName})`;
+  }
+}
+
+async function restoreSavedCustomPortrait() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_PORTRAIT_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (!saved?.dataUrl) return;
+    await studio.setPortraitFromUrl(saved.dataUrl, {
+      removeBg: false,
+      name: saved.name || "내 인물 사진",
+    });
+    renderedThumbCache.clear();
+    syncAll();
+  } catch {
+    // Fallback gracefully to default Korean model
+  }
 }
 
 // ================= BOOTSTRAP =================
