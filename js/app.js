@@ -1,5 +1,5 @@
 // =========================================================
-// Lighting-Archive — Main App Controller (Studio + Archive)
+// Lighting-Archive — Main Controller (Studio · Recipe Book · My Archive)
 // =========================================================
 
 import {
@@ -16,7 +16,11 @@ import {
   kelvinToRGB,
 } from "./presets.js";
 import { Studio3DEngine } from "./studio3d.js";
-import { TopviewController, renderTopviewDataUrl } from "./topview.js";
+import {
+  TopviewController,
+  downloadLightingSheetPng,
+  renderTopviewDataUrl,
+} from "./topview.js";
 
 const STORAGE_KEY = "lighting_archive_user_items_v1";
 const OVERRIDE_PHOTOS_KEY = "lighting_archive_photo_overrides_v1";
@@ -26,16 +30,16 @@ function deepClone(obj) {
 }
 
 // ================= APPLICATION STATE =================
-const initialPreset = deepClone(BUILTIN_PRESETS[0]);
+const initialPreset = deepClone(BUILTIN_PRESETS[0]); // 딩고 킬링보이스!
 const state = {
   title: initialPreset.title,
   media: initialPreset.media || "video",
   shotSize: initialPreset.shotSize || "waist",
   subject: initialPreset.subject,
   backdrop: initialPreset.backdrop,
-  backdropStyle: initialPreset.backdropStyle || "matte",
+  backdropStyle: initialPreset.backdropStyle || "curtain",
   ambient: initialPreset.ambient,
-  camera: initialPreset.camera,
+  camera: { monochrome: false, ...initialPreset.camera },
   lights: initialPreset.lights,
   selectedLightId: initialPreset.lights[0]?.id || null,
   soloLightId: null,
@@ -44,7 +48,8 @@ const state = {
 let userArchiveItems = loadUserArchive();
 let photoOverrides = loadPhotoOverrides();
 const renderedThumbCache = new Map();
-let activeFilterTag = "all";
+let activeCollection = "all";
+let activeRecipeTag = "all";
 let activeShelfFilter = "all";
 let activeDetailItem = null;
 let pendingCustomPhotoDataUrl = null;
@@ -54,8 +59,10 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   projectNameInput: $("projectNameInput"),
-  archiveCountBadge: $("archiveCountBadge"),
+  recipeCountBadge: $("recipeCountBadge"),
+  myArchiveCountBadge: $("myArchiveCountBadge"),
   studioView: $("studioView"),
+  recipesView: $("recipesView"),
   archiveView: $("archiveView"),
 
   // Inspector
@@ -103,6 +110,7 @@ const els = {
   selectBackdrop: $("selectBackdrop"),
   selectBackdropStyle: $("selectBackdropStyle"),
   studioLoadingBadge: $("studioLoadingBadge"),
+  customGlbInput: $("customGlbInput"),
 
   // Camera controls
   camFps: $("camFps"),
@@ -116,6 +124,7 @@ const els = {
   afGuideOverlay: $("afGuideOverlay"),
   histogramCanvas: $("histogramCanvas"),
   exposureReadout: $("exposureReadout"),
+  btnToggleBw: $("btnToggleBw"),
   btnToggleGrid: $("btnToggleGrid"),
   btnToggleHist: $("btnToggleHist"),
 
@@ -128,9 +137,14 @@ const els = {
   // Equipment shelf
   equipmentCards: $("equipmentCards"),
 
-  // Archive view
+  // Recipes view
+  collectionTabs: $("collectionTabs"),
+  recipeSearch: $("recipeSearch"),
+  recipeFilters: $("recipeFilters"),
+  recipesGrid: $("recipesGrid"),
+
+  // My Archive view
   archiveSearch: $("archiveSearch"),
-  archiveFilters: $("archiveFilters"),
   archiveGrid: $("archiveGrid"),
 
   // Save modal
@@ -145,6 +159,7 @@ const els = {
 
   // Detail modal
   detailModal: $("detailModal"),
+  detailSituation: $("detailSituation"),
   detailTitle: $("detailTitle"),
   detailTags: $("detailTags"),
   detailResultImg: $("detailResultImg"),
@@ -152,12 +167,11 @@ const els = {
   detailExifStrip: $("detailExifStrip"),
   detailLightsTable: $("detailLightsTable"),
   detailNotes: $("detailNotes"),
+  detailBudgetTip: $("detailBudgetTip"),
   detailAttachPhotoInput: $("detailAttachPhotoInput"),
   btnDetailDelete: $("btnDetailDelete"),
+  btnDetailSheetPng: $("btnDetailSheetPng"),
   btnDetailOpenStudio: $("btnDetailOpenStudio"),
-
-  // Custom 3D GLB uploader
-  customGlbInput: $("customGlbInput"),
 
   toast: $("toast"),
 };
@@ -197,10 +211,6 @@ function savePhotoOverrides() {
   }
 }
 
-function getAllArchiveItems() {
-  return [...userArchiveItems, ...BUILTIN_PRESETS];
-}
-
 function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.hidden = false;
@@ -208,6 +218,14 @@ function showToast(msg) {
   showToast._t = setTimeout(() => {
     els.toast.hidden = true;
   }, 2600);
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }
 
 function compressImageFile(file, maxW = 720) {
@@ -225,7 +243,7 @@ function compressImageFile(file, maxW = 720) {
         c.width = w;
         c.height = h;
         c.getContext("2d").drawImage(img, 0, 0, w, h);
-        resolve(c.toDataURL("image/jpeg", 0.82));
+        resolve(c.toDataURL("image/jpeg", 0.84));
       };
       img.src = reader.result;
     };
@@ -269,26 +287,12 @@ const topview = new TopviewController($("topviewCanvas"), {
   },
 });
 
-// ================= SYNC UI WITH STATE =================
-function getSelectedLight() {
-  return state.lights.find((l) => l.id === state.selectedLightId) || null;
-}
-
-function syncAll() {
-  studio.syncState(state);
-  topview.render();
-  renderInspector();
-  renderStageToolbar();
-  renderCameraControls();
-  renderSetlist();
-  els.archiveCountBadge.textContent = String(getAllArchiveItems().length);
-}
-
+// ================= MODEL & STATE SYNC =================
 function populateLightModelDropdown() {
   const videoGroup = document.createElement("optgroup");
-  videoGroup.label = "🎬 영상용 지속광 (Continuous LED)";
+  videoGroup.label = "VIDEO · 지속광 (Continuous LED)";
   const photoGroup = document.createElement("optgroup");
-  photoGroup.label = "📷 사진용 스트로보 (Strobe / Flash)";
+  photoGroup.label = "PHOTO · 스트로보 (Strobe / Flash)";
 
   for (const m of Object.values(LIGHT_MODELS)) {
     const opt = document.createElement("option");
@@ -306,10 +310,24 @@ function getModelForLight(light) {
   if (light.modelId && LIGHT_MODELS[light.modelId]) {
     return LIGHT_MODELS[light.modelId];
   }
-  // Fallback for legacy saved lights without modelId
   return light.sourceType === "continuous"
     ? LIGHT_MODELS.aputure_200xs
     : LIGHT_MODELS.profoto_d2;
+}
+
+function getSelectedLight() {
+  return state.lights.find((l) => l.id === state.selectedLightId) || null;
+}
+
+function syncAll() {
+  studio.syncState(state);
+  topview.render();
+  renderInspector();
+  renderStageToolbar();
+  renderCameraControls();
+  renderSetlist();
+  els.recipeCountBadge.textContent = String(BUILTIN_PRESETS.length);
+  els.myArchiveCountBadge.textContent = String(userArchiveItems.length);
 }
 
 function renderInspector() {
@@ -334,13 +352,13 @@ function renderInspector() {
   els.inspectorShaperPreview.textContent = shaperSpec.icon;
 
   els.lightMediaTag.className = `media-mini-pill ${model.media}`;
-  els.lightMediaTag.textContent = model.media === "video" ? "🎬 영상 LED" : "📷 사진 스트로보";
+  els.lightMediaTag.textContent = model.media === "video" ? "VIDEO LED" : "PHOTO STROBE";
 
   els.lightNameInput.value = light.name;
   els.lightRoleSelect.value = light.role;
 
   els.btnLightPower.classList.toggle("active", light.on);
-  els.btnLightPower.textContent = light.on ? "⏻ ON" : "⏻ OFF";
+  els.btnLightPower.textContent = light.on ? "ON" : "OFF";
   els.btnLightSolo.classList.toggle("active", state.soloLightId === light.id);
 
   els.rangePosX.value = light.x;
@@ -367,7 +385,6 @@ function renderInspector() {
     els.valPower.textContent = `${light.power} Ws`;
   }
 
-  // Model-specific Kelvin range / fixed Daylight lock
   const isFixedDaylight = model.colorMode === "daylight";
   els.rangeKelvin.min = String(Math.min(2700, model.kelvinMin));
   els.rangeKelvin.max = String(Math.max(8000, model.kelvinMax));
@@ -380,41 +397,40 @@ function renderInspector() {
   els.kelvinSwatch.style.background = kelvinToRGB(displayKelvin).hex;
   els.selectGel.value = light.gel || "none";
 
-  // Build rich Equipment & Diffuser Quirks / Notes Card
   const mismatchHtml =
     state.media !== model.media
-      ? `<div class="spec-alert">⚠️ 현재 <strong>${state.media === "video" ? "영상(VIDEO)" : "사진(PHOTO)"}</strong> 모드인데 <strong>${model.media === "video" ? "영상용 LED" : "사진용 스트로보"}</strong>가 선택되어 있어요. ${
+      ? `<div class="spec-alert">현재 <strong>${state.media === "video" ? "VIDEO" : "PHOTO"}</strong> 모드인데 <strong>${model.media === "video" ? "영상 LED" : "사진 스트로보"}</strong>가 선택되어 있습니다. ${
           state.media === "video"
-            ? "영상 촬영에는 지속광 LED(Aputure·Nanlite·ARRI 등)를 권장합니다."
-            : "스틸 사진에서는 순간 광량이 강한 스트로보(Profoto·Godox·Broncolor 등)가 유리합니다."
+            ? "영상 촬영에는 지속광 LED(Aputure·Nanlite·ARRI)를 권장합니다."
+            : "스틸 사진에는 순간 광량이 강한 스트로보(Profoto·Godox·Broncolor)가 유리합니다."
         }</div>`
       : "";
 
   const colorModeLabel =
     model.colorMode === "daylight"
-      ? "🔒 5600K 고정"
+      ? "5600K 고정"
       : model.colorMode === "bicolor"
-      ? `Bi-Color (${model.kelvinMin}~${model.kelvinMax}K)`
+      ? `Bi-Color ${model.kelvinMin}~${model.kelvinMax}K`
       : model.colorMode === "rgbww"
-      ? "🌈 풀컬러 RGBWW"
-      : `스트로보 (${model.kelvinMin}~${model.kelvinMax}K)`;
+      ? "RGBWW 풀컬러"
+      : `Strobe ${model.kelvinMin}~${model.kelvinMax}K`;
 
   const stopSign = diffSpec.stopsLoss > 0 ? "+" : "";
 
   els.equipSpecNotes.innerHTML = `
     ${mismatchHtml}
     <div class="spec-meta-row">
-      <span class="spec-chip">마운트: ${escapeHtml(model.mount)}</span>
-      <span class="spec-chip">최대 ${model.maxPower}${model.unit}</span>
+      <span class="spec-chip">${escapeHtml(model.mount)}</span>
+      <span class="spec-chip">${model.maxPower}${model.unit}</span>
       <span class="spec-chip ${isFixedDaylight ? "warn" : ""}">${colorModeLabel}</span>
       <span class="spec-chip warn">디퓨저 ${stopSign}${diffSpec.stopsLoss} stop</span>
     </div>
     <div>
-      <div class="spec-block-title">💡 ${escapeHtml(model.brand)} ${escapeHtml(model.model)} 특이사항</div>
+      <div class="spec-block-title">${escapeHtml(model.brand)} ${escapeHtml(model.model)} 특이사항</div>
       <div class="spec-block-text">${escapeHtml(model.quirks)}</div>
     </div>
     <div>
-      <div class="spec-block-title">🎞️ 디퓨저 · 쉐이퍼 광학 특성</div>
+      <div class="spec-block-title">디퓨저 · 쉐이퍼 광학 특성</div>
       <div class="spec-block-text">${escapeHtml(diffSpec.quirk)} ${escapeHtml(shaperSpec.note)}</div>
     </div>
   `;
@@ -434,6 +450,7 @@ function renderStageToolbar() {
   document.querySelectorAll(".shot-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.shot === (state.shotSize || "waist"));
   });
+  els.btnToggleBw.classList.toggle("active", Boolean(state.camera.monochrome));
 }
 
 function renderCameraControls() {
@@ -451,11 +468,11 @@ function renderCameraControls() {
   const sign = evDelta >= 0 ? "+" : "";
   const modeNote =
     state.media === "video"
-      ? `🎬 ${c.fps || 30}fps (180°)`
+      ? `VIDEO ${c.fps || 30}fps`
       : c.shutter > 250
-      ? "📷 HSS 동조"
-      : "📷 스트로보 동조";
-  els.exposureReadout.textContent = `${modeNote} · EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}`;
+      ? "PHOTO HSS"
+      : "PHOTO SYNC";
+  els.exposureReadout.textContent = `${modeNote} · EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}${c.monochrome ? " · B&W" : ""}`;
 }
 
 function renderSetlist() {
@@ -479,7 +496,7 @@ function renderSetlist() {
 
     const nameSpan = document.createElement("span");
     nameSpan.className = "setlist-name";
-    nameSpan.textContent = `${SHAPER_SPECS[light.shaper]?.icon || "💡"} ${light.name}`;
+    nameSpan.textContent = `${SHAPER_SPECS[light.shaper]?.icon || "⬢"} ${light.name}`;
 
     const roleSpan = document.createElement("span");
     roleSpan.className = "role-badge";
@@ -557,11 +574,12 @@ function renderEquipmentShelf() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "equip-card";
+    const cleanSub = eq.sub.replace("🎬 영상", "VIDEO").replace("📷 사진", "PHOTO");
     btn.innerHTML = `
-      <div class="equip-icon">${eq.icon}</div>
+      <div class="equip-icon">${SHAPER_SPECS[eq.shaper]?.icon || "⬢"}</div>
       <div class="equip-meta">
         <div class="equip-title">${escapeHtml(eq.title)}</div>
-        <div class="equip-sub">${escapeHtml(eq.sub)}</div>
+        <div class="equip-sub">${escapeHtml(cleanSub)}</div>
       </div>
     `;
     btn.addEventListener("click", () => addLightFromTemplate(eq));
@@ -605,13 +623,12 @@ function addLightFromTemplate(eq) {
   showToast(`"${eq.title}" 조명이 스튜디오에 추가되었어요!`);
 }
 
-// ================= ARCHIVE VIEW =================
+// ================= RECIPE BOOK & MY ARCHIVE RENDERING =================
 function getItemResultPhoto(item) {
   if (photoOverrides[item.id]) return photoOverrides[item.id];
   if (item.customPhoto) return item.customPhoto;
   if (item.previewImg) return item.previewImg;
   if (renderedThumbCache.has(item.id)) return renderedThumbCache.get(item.id);
-  // Render real 3D snapshot on the fly and cache!
   const url = studio.renderSnapshotForState(item);
   renderedThumbCache.set(item.id, url);
   return url;
@@ -621,92 +638,126 @@ function getItemTopviewImg(item) {
   return renderTopviewDataUrl(item, 360, 250);
 }
 
-function renderArchiveGrid() {
-  const q = els.archiveSearch.value.trim().toLowerCase();
-  const items = getAllArchiveItems().filter((item) => {
-    const tagMatch =
-      activeFilterTag === "all" || (item.tags || []).includes(activeFilterTag);
-    if (!tagMatch) return false;
+function buildCardElement(item) {
+  const card = document.createElement("article");
+  card.className = "archive-card";
+
+  const resultSrc = getItemResultPhoto(item);
+  const topviewSrc = getItemTopviewImg(item);
+  const c = item.camera;
+  const mediaKind = item.media || ((item.tags || []).includes("영상용") ? "video" : "photo");
+  const mediaBadge =
+    mediaKind === "video"
+      ? `<span class="media-mini-pill video">VIDEO</span>`
+      : `<span class="media-mini-pill photo">PHOTO</span>`;
+
+  card.innerHTML = `
+    <div class="archive-card-media">
+      <img src="${resultSrc}" alt="${escapeHtml(item.title)} 결과물" loading="lazy" />
+      <img src="${topviewSrc}" alt="${escapeHtml(item.title)} 탑뷰 배치도" loading="lazy" />
+    </div>
+    <div class="archive-card-body">
+      <div class="archive-card-eyebrow-row">
+        <div class="archive-situation">${escapeHtml(item.situation || "커스텀 조명 세팅")}</div>
+        ${mediaBadge}
+      </div>
+      <div class="archive-card-title-row">
+        <div class="archive-card-title">${escapeHtml(item.title)}</div>
+        <span class="archive-light-count">${item.lights.length}L</span>
+      </div>
+      <div class="card-tags">
+        ${item.contrastRatio ? `<span class="tag-pill ratio-pill">대비 ${escapeHtml(item.contrastRatio)}</span>` : ""}
+        ${item.shotSize ? `<span class="tag-pill">${SHOT_SIZES[item.shotSize]?.short || item.shotSize}</span>` : ""}
+        ${item.backdrop ? `<span class="tag-pill">${BACKDROP_COLORS[item.backdrop]?.label || item.backdrop}</span>` : ""}
+        ${item.reference ? `<span class="tag-pill ref-pill">${escapeHtml(item.reference)}</span>` : ""}
+      </div>
+      <div class="archive-card-exif">
+        ${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso} · ${c.kelvin}K${c.monochrome ? " · B&W" : ""}
+      </div>
+      <p class="archive-card-notes">${escapeHtml(item.notes || "메모 없음")}</p>
+    </div>
+  `;
+
+  card.addEventListener("click", () => openDetailModal(item));
+  return card;
+}
+
+function renderRecipesGrid() {
+  const q = els.recipeSearch.value.trim().toLowerCase();
+  const items = BUILTIN_PRESETS.filter((item) => {
+    if (activeCollection !== "all" && item.collection !== activeCollection) return false;
+    if (activeRecipeTag !== "all" && !(item.tags || []).includes(activeRecipeTag)) return false;
     if (!q) return true;
     const hay = [
       item.title,
       item.situation || "",
       item.reference || "",
       item.notes || "",
+      item.budgetTip || "",
       ...(item.tags || []),
-      ...(item.lights || []).map((l) => `${l.name} ${l.shaper} ${l.sourceType}`),
+      ...(item.lights || []).map((l) => `${l.name} ${l.shaper}`),
     ]
       .join(" ")
       .toLowerCase();
     return hay.includes(q);
   });
 
-  els.archiveGrid.innerHTML = "";
+  els.recipesGrid.innerHTML = "";
   if (items.length === 0) {
-    els.archiveGrid.innerHTML = `<p style="color: var(--text-muted); padding: 24px;">조건에 맞는 조명 세팅이 없어요.</p>`;
+    els.recipesGrid.innerHTML = `<div class="empty-archive-box"><p>검색 조건에 맞는 레시피가 없어요.</p></div>`;
     return;
   }
 
   for (const item of items) {
-    const card = document.createElement("article");
-    card.className = "archive-card";
-
-    const resultSrc = getItemResultPhoto(item);
-    const topviewSrc = getItemTopviewImg(item);
-    const c = item.camera;
-
-    const mediaKind = item.media || ((item.tags || []).includes("영상용") ? "video" : "photo");
-    const mediaBadge =
-      mediaKind === "video"
-        ? `<span class="media-mini-pill video">🎬 영상용</span>`
-        : `<span class="media-mini-pill photo">📷 사진용</span>`;
-
-    card.innerHTML = `
-      <div class="archive-card-media">
-        <img src="${resultSrc}" alt="${item.title} 결과물" loading="lazy" />
-        <img src="${topviewSrc}" alt="${item.title} 탑뷰 배치도" loading="lazy" />
-      </div>
-      <div class="archive-card-body">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          ${item.situation ? `<div class="archive-situation">🎬 ${escapeHtml(item.situation)}</div>` : "<span></span>"}
-          ${mediaBadge}
-        </div>
-        <div class="archive-card-title-row">
-          <div class="archive-card-title">${escapeHtml(item.title)}</div>
-          <span class="archive-light-count">${item.lights.length} LIGHTS</span>
-        </div>
-        <div class="card-tags">
-          ${item.shotSize ? `<span class="tag-pill" style="color:var(--accent)">${SHOT_SIZES[item.shotSize]?.short || item.shotSize}</span>` : ""}
-          ${item.backdrop ? `<span class="tag-pill">${BACKDROP_COLORS[item.backdrop]?.label || item.backdrop}</span>` : ""}
-          ${(item.tags || []).map((t) => `<span class="tag-pill">${escapeHtml(t)}</span>`).join("")}
-          ${item.reference ? `<span class="tag-pill ref-pill">${escapeHtml(item.reference)}</span>` : item.builtin ? `<span class="tag-pill">추천 레시피</span>` : `<span class="tag-pill" style="color:var(--accent)">내 저장</span>`}
-        </div>
-        <div class="archive-card-exif">
-          ${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso} · ${c.kelvin}K
-        </div>
-        <p class="archive-card-notes">${escapeHtml(item.notes || "메모 없음")}</p>
-      </div>
-    `;
-
-    card.addEventListener("click", () => openDetailModal(item));
-    els.archiveGrid.appendChild(card);
+    els.recipesGrid.appendChild(buildCardElement(item));
   }
 }
 
-function escapeHtml(str) {
-  return String(str)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+function renderMyArchiveGrid() {
+  const q = els.archiveSearch.value.trim().toLowerCase();
+  const items = userArchiveItems.filter((item) => {
+    if (!q) return true;
+    const hay = [item.title, item.notes || "", ...(item.tags || [])].join(" ").toLowerCase();
+    return hay.includes(q);
+  });
+
+  els.archiveGrid.innerHTML = "";
+  if (items.length === 0) {
+    els.archiveGrid.innerHTML = `
+      <div class="empty-archive-box">
+        <p style="font-size:15px;color:var(--text-main);font-weight:700;">아직 저장된 나만의 조명 세팅이 없어요</p>
+        <p style="max-width:440px;">STUDIO에서 조명을 배치하거나 레시피 도감의 세팅을 나만의 스타일로 수정한 뒤, 상단 <strong>+ 저장</strong> 버튼을 눌러 보관해 보세요!</p>
+        <button id="btnEmptyGoRecipes" class="btn btn-accent" type="button">레시피 도감 둘러보기 →</button>
+      </div>
+    `;
+    const btn = $("btnEmptyGoRecipes");
+    if (btn) btn.addEventListener("click", () => switchMode("recipes"));
+    return;
+  }
+
+  for (const item of items) {
+    els.archiveGrid.appendChild(buildCardElement(item));
+  }
 }
 
+// ================= DETAIL MODAL =================
 function openDetailModal(item) {
   activeDetailItem = item;
+  els.detailSituation.textContent = item.situation
+    ? `${item.situation}${item.contrastRatio ? ` · 대비비 ${item.contrastRatio}` : ""}`
+    : "CUSTOM STUDIO SETUP";
   els.detailTitle.textContent = item.title;
-  els.detailTags.innerHTML = (item.tags || [])
-    .map((t) => `<span class="tag-pill">${escapeHtml(t)}</span>`)
+  els.detailTags.innerHTML = [
+    item.media === "video"
+      ? `<span class="media-mini-pill video">VIDEO</span>`
+      : `<span class="media-mini-pill photo">PHOTO</span>`,
+    item.contrastRatio ? `<span class="tag-pill ratio-pill">대비 ${escapeHtml(item.contrastRatio)}</span>` : "",
+    item.shotSize ? `<span class="tag-pill">${SHOT_SIZES[item.shotSize]?.short || item.shotSize}</span>` : "",
+    ...(item.tags || []).map((t) => `<span class="tag-pill">${escapeHtml(t)}</span>`),
+  ]
+    .filter(Boolean)
     .join("");
+
   els.detailResultImg.src = getItemResultPhoto(item);
   els.detailTopviewImg.src = getItemTopviewImg(item);
 
@@ -719,6 +770,8 @@ function openDetailModal(item) {
     <span class="exif-chip">감도 <strong>ISO ${c.iso}</strong></span>
     <span class="exif-chip">WB <strong>${c.kelvin}K</strong></span>
     <span class="exif-chip">필터 <strong>ND ${c.nd}</strong></span>
+    ${c.monochrome ? `<span class="exif-chip"><strong>B&amp;W</strong></span>` : ""}
+    <span class="exif-chip">배경 <strong>${BACKDROP_COLORS[item.backdrop]?.label || item.backdrop}</strong></span>
   `;
 
   els.detailLightsTable.innerHTML = item.lights
@@ -726,23 +779,32 @@ function openDetailModal(item) {
       const m = getModelForLight(l);
       const shaper = SHAPER_SPECS[l.shaper]?.short || l.shaper;
       const diff = DIFFUSER_SPECS[l.diffuser]?.short || l.diffuser;
+      const dist = Math.hypot(l.x, l.z).toFixed(1);
+      const deg = Math.round(Math.abs((Math.atan2(l.x, l.z) * 180) / Math.PI));
       return `
         <div class="detail-light-row">
           <strong>[${escapeHtml(l.role)}]</strong> ${escapeHtml(l.name)} <span class="muted">(${escapeHtml(m.brand)} ${escapeHtml(m.model)})</span><br />
-          <span class="muted">${shaper} · ${diff} · ${l.power}${m.unit} · ${l.kelvin}K · 위치(${l.x}m, H ${l.y}m, Z ${l.z}m)</span>
+          <span class="muted">${shaper} · ${diff} · ${l.power}${m.unit} · ${l.kelvin}K · 거리 ${dist}m · ${deg}° · 높이 ${l.y}m</span>
         </div>
       `;
     })
     .join("");
 
   els.detailNotes.textContent = [
-    item.situation ? `[추천 상황] ${item.situation}` : "",
     item.reference ? `[참고 공식] ${item.reference}` : "",
     item.notes || "작성된 촬영 메모가 없습니다.",
   ]
     .filter(Boolean)
     .join("\n\n");
-  els.btnDetailDelete.style.display = item.builtin ? "none" : "inline-block";
+
+  if (item.budgetTip) {
+    els.detailBudgetTip.textContent = item.budgetTip;
+    els.detailBudgetTip.hidden = false;
+  } else {
+    els.detailBudgetTip.hidden = true;
+  }
+
+  els.btnDetailDelete.style.display = item.builtin ? "none" : "inline-flex";
   els.detailModal.hidden = false;
 }
 
@@ -755,7 +817,7 @@ function loadItemIntoStudio(item) {
   state.backdrop = cloned.backdrop || "charcoal";
   state.backdropStyle = cloned.backdropStyle || "matte";
   state.ambient = cloned.ambient ?? 15;
-  state.camera = cloned.camera;
+  state.camera = { monochrome: false, ...cloned.camera };
   state.lights = cloned.lights;
   state.selectedLightId = cloned.lights[0]?.id || null;
   state.soloLightId = null;
@@ -768,7 +830,7 @@ function loadItemIntoStudio(item) {
 
   switchMode("studio");
   syncAll();
-  showToast(`"${item.title}" 세팅을 3D 스튜디오로 불러왔어요!`);
+  showToast(`"${item.title}" 레시피를 3D 스튜디오로 불러왔어요!`);
 }
 
 // ================= SAVE MODAL =================
@@ -816,8 +878,8 @@ function confirmSaveArchive() {
   state.title = title;
   syncAll();
   els.saveArchiveModal.hidden = true;
-  if (!els.archiveView.hidden) renderArchiveGrid();
-  showToast(`"${title}" 세팅이 아카이브에 저장되었어요!`);
+  if (!els.archiveView.hidden) renderMyArchiveGrid();
+  showToast(`"${title}" 세팅이 내 아카이브에 저장되었어요!`);
 }
 
 // ================= MODE SWITCHING =================
@@ -825,23 +887,24 @@ function switchMode(mode) {
   document.querySelectorAll(".mode-tab").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === mode);
   });
-  const isStudio = mode === "studio";
-  els.studioView.hidden = !isStudio;
-  els.archiveView.hidden = isStudio;
+  els.studioView.hidden = mode !== "studio";
+  els.recipesView.hidden = mode !== "recipes";
+  els.archiveView.hidden = mode !== "archive";
 
-  if (isStudio) {
+  if (mode === "studio") {
     requestAnimationFrame(() => {
       studio.resize();
       topview.render();
     });
+  } else if (mode === "recipes") {
+    renderRecipesGrid();
   } else {
-    renderArchiveGrid();
+    renderMyArchiveGrid();
   }
 }
 
-// ================= WIRE UP ALL EVENTS =================
+// ================= EVENT BINDINGS =================
 function bindEvents() {
-  // Top mode tabs
   document.querySelectorAll(".mode-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchMode(btn.dataset.mode));
   });
@@ -861,7 +924,7 @@ function bindEvents() {
           state.camera.aspect = "16:9";
         }
         activeShelfFilter = "video";
-        showToast("🎬 영상 촬영 모드로 전환! (지속광 LED · 30fps · f/2.8 · ND 8 적용)");
+        showToast("VIDEO 모드 전환 (지속광 LED · 30fps · f/2.8 · ND 8)");
       } else {
         state.camera.fps = 0;
         state.camera.shutter = 125;
@@ -871,7 +934,7 @@ function bindEvents() {
           state.camera.aspect = "4:3";
         }
         activeShelfFilter = "photo";
-        showToast("📷 사진 촬영 모드로 전환! (스트로보 Ws · f/8.0 · 동조속도 1/125s 적용)");
+        showToast("PHOTO 모드 전환 (스트로보 Ws · f/8.0 · 1/125s)");
       }
       document.querySelectorAll(".shelf-tab").forEach((t) => {
         t.classList.toggle("active", t.dataset.shelf === activeShelfFilter);
@@ -883,6 +946,25 @@ function bindEvents() {
 
   els.projectNameInput.addEventListener("input", (e) => {
     state.title = e.target.value;
+  });
+
+  // Lighting Plot PNG Sheet Download (Topbar & Detail Modal)
+  $("btnDownloadSheet").addEventListener("click", async () => {
+    const previewUrl = studio.capturePreviewDataUrl();
+    const modelLabel =
+      state.subject === "custom_glb"
+        ? studio.modelMeta?.name || "Custom 3D Model"
+        : SUBJECT_LABELS[state.subject] || state.subject;
+    await downloadLightingSheetPng(state, previewUrl, modelLabel);
+    showToast("현장용 조명 배치도 시트(PNG)가 다운로드되었어요!");
+  });
+
+  els.btnDetailSheetPng.addEventListener("click", async () => {
+    if (!activeDetailItem) return;
+    const previewUrl = getItemResultPhoto(activeDetailItem);
+    const modelLabel = SUBJECT_LABELS[activeDetailItem.subject] || "3D Studio Model";
+    await downloadLightingSheetPng(activeDetailItem, previewUrl, modelLabel);
+    showToast(`"${activeDetailItem.title}" 조명 시트(PNG)가 저장되었어요!`);
   });
 
   // Save / Export / Import
@@ -912,7 +994,7 @@ function bindEvents() {
     a.download = `lighting-archive-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
-    showToast("조명 아카이브 JSON 파일로 내보냈어요!");
+    showToast("내 조명 아카이브 JSON 파일로 백업했어요!");
   });
 
   $("btnImportJson").addEventListener("click", () => $("importJsonFile").click());
@@ -931,6 +1013,7 @@ function bindEvents() {
           loadItemIntoStudio(data.currentStudio);
         } else {
           syncAll();
+          renderMyArchiveGrid();
         }
         showToast("JSON 조명 세팅을 성공적으로 불러왔어요!");
       } catch {
@@ -941,7 +1024,7 @@ function bindEvents() {
     e.target.value = "";
   });
 
-  // Close modals
+  // Modals close
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
     btn.addEventListener("click", () => {
       $(btn.dataset.closeModal).hidden = true;
@@ -953,7 +1036,7 @@ function bindEvents() {
     });
   });
 
-  // Custom 3D GLB model upload bindings
+  // Custom 3D GLB model upload
   $("btnUploadGlb").addEventListener("click", () => els.customGlbInput.click());
   $("btnSetlistUploadGlb").addEventListener("click", () => els.customGlbInput.click());
   els.customGlbInput.addEventListener("change", async (e) => {
@@ -977,7 +1060,7 @@ function bindEvents() {
       syncAll();
       showToast(`"${name}" 3D 모델이 스튜디오에 배치되었어요!`);
     } catch {
-      showToast("3D 모델(.glb) 파싱에 실패했습니다. 표준 glTF/GLB 파일인지 확인해 주세요.");
+      showToast("3D 모델(.glb) 파싱에 실패했습니다.");
     }
     e.target.value = "";
   });
@@ -994,9 +1077,9 @@ function bindEvents() {
     userArchiveItems = userArchiveItems.filter((i) => i.id !== activeDetailItem.id);
     saveUserArchive();
     els.detailModal.hidden = true;
-    renderArchiveGrid();
+    renderMyArchiveGrid();
     syncAll();
-    showToast("아카이브 항목을 삭제했어요.");
+    showToast("내 아카이브 항목을 삭제했어요.");
   });
 
   els.detailAttachPhotoInput.addEventListener("change", async (e) => {
@@ -1011,7 +1094,8 @@ function bindEvents() {
       saveUserArchive();
     }
     els.detailResultImg.src = dataUrl;
-    renderArchiveGrid();
+    if (!els.recipesView.hidden) renderRecipesGrid();
+    if (!els.archiveView.hidden) renderMyArchiveGrid();
     showToast("실제 촬영 사진으로 교체되었어요!");
     e.target.value = "";
   });
@@ -1062,7 +1146,7 @@ function bindEvents() {
   });
   els.btnAimSubject.addEventListener("click", () =>
     updateSelected((l) => {
-      const targetY = state.subject === "product" ? 1.15 : 1.48;
+      const targetY = state.subject === "product" ? 1.15 : 1.46;
       const aim = computeAimAngles(l.x, l.y, l.z, { x: 0, y: targetY, z: 0 });
       l.yaw = aim.yaw;
       l.pitch = aim.pitch;
@@ -1098,7 +1182,7 @@ function bindEvents() {
       } else {
         l.kelvin = Math.max(m.kelvinMin, Math.min(m.kelvinMax, l.kelvin));
       }
-      showToast(`${m.brand} ${m.model} 선택됨 — 아래 특이사항을 확인하세요!`);
+      showToast(`${m.brand} ${m.model} 적용됨`);
     })
   );
   els.selectShaper.addEventListener("change", (e) =>
@@ -1117,12 +1201,10 @@ function bindEvents() {
     updateSelected((l) => (l.gel = e.target.value))
   );
 
-  // Stage toolbar controls
+  // Stage toolbar
   document.querySelectorAll("[data-camview]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document
-        .querySelectorAll("[data-camview]")
-        .forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll("[data-camview]").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       studio.setOrbitView(btn.dataset.camview);
     });
@@ -1145,28 +1227,25 @@ function bindEvents() {
     syncAll();
   });
 
-  // Shot size buttons (Bust / Waist / Full)
+  // Shot size buttons
   document.querySelectorAll(".shot-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.shotSize = btn.dataset.shot;
       syncAll();
-      showToast(`구도 변경: ${SHOT_SIZES[state.shotSize]?.label || state.shotSize}`);
     });
   });
 
-  // Camera EXIF controls
+  // Camera EXIF
   els.camFps.addEventListener("change", (e) => {
     const fps = Number(e.target.value);
     state.camera.fps = fps;
     if (fps === 0) {
       state.media = "photo";
       state.camera.shutter = 125;
-      showToast("📷 PHOTO 모드 (스트로보 동조 1/125s)");
     } else {
       state.media = "video";
-      // 180-degree shutter rule auto-suggestion
       state.camera.shutter = fps === 24 ? 50 : fps === 30 ? 60 : 125;
-      showToast(`🎬 ${fps}fps 적용 — 180° 셔터 법칙으로 1/${state.camera.shutter}s 자동 맞춤`);
+      showToast(`${fps}fps 적용 — 180° 셔터 1/${state.camera.shutter}s 자동 맞춤`);
     }
     syncAll();
   });
@@ -1199,6 +1278,10 @@ function bindEvents() {
     syncAll();
   });
 
+  els.btnToggleBw.addEventListener("click", () => {
+    state.camera.monochrome = !state.camera.monochrome;
+    syncAll();
+  });
   els.btnToggleGrid.addEventListener("click", () => {
     const active = els.btnToggleGrid.classList.toggle("active");
     els.afGuideOverlay.style.display = active ? "block" : "none";
@@ -1208,7 +1291,7 @@ function bindEvents() {
     els.histogramCanvas.style.display = active ? "block" : "none";
   });
 
-  // Right Subtabs (TOPVIEW / SETLIST)
+  // Right Subtabs
   document.querySelectorAll(".sub-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".sub-tab").forEach((b) => b.classList.remove("active"));
@@ -1220,7 +1303,7 @@ function bindEvents() {
     });
   });
 
-  // Bottom Equipment Shelf tabs
+  // Bottom Shelf Tabs
   document.querySelectorAll(".shelf-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".shelf-tab").forEach((b) => b.classList.remove("active"));
@@ -1230,18 +1313,25 @@ function bindEvents() {
     });
   });
 
-  // Archive Search & Filters
-  els.archiveSearch.addEventListener("input", renderArchiveGrid);
-  els.archiveFilters.querySelectorAll(".filter-chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      els.archiveFilters
-        .querySelectorAll(".filter-chip")
-        .forEach((c) => c.classList.remove("active"));
-      chip.classList.add("active");
-      activeFilterTag = chip.dataset.tag;
-      renderArchiveGrid();
+  // Recipe Book Collections & Filters
+  els.collectionTabs.querySelectorAll(".coll-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      els.collectionTabs.querySelectorAll(".coll-tab").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeCollection = btn.dataset.collection;
+      renderRecipesGrid();
     });
   });
+  els.recipeFilters.querySelectorAll(".filter-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      els.recipeFilters.querySelectorAll(".filter-chip").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      activeRecipeTag = chip.dataset.tag;
+      renderRecipesGrid();
+    });
+  });
+  els.recipeSearch.addEventListener("input", renderRecipesGrid);
+  els.archiveSearch.addEventListener("input", renderMyArchiveGrid);
 
   window.addEventListener("resize", () => topview.render());
 }

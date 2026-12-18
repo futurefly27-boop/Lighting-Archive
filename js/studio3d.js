@@ -147,8 +147,11 @@ export class Studio3DEngine {
     this.resize();
     this._animate();
 
-    // Load default 3D human model (Michelle.glb) on boot
-    this._ensureModelLoaded("portrait").finally(() => {
+    // Preload both 3D human models (Michelle + LeePerrySmith 400KB) so all 22 recipe thumbnails render immediately!
+    Promise.all([
+      this._ensureModelLoaded("portrait"),
+      this._ensureModelLoaded("portrait_head"),
+    ]).finally(() => {
       this._lastSubject = null;
       if (this.currentState) this.syncState(this.currentState);
       if (this.onReady) this.onReady();
@@ -1310,9 +1313,18 @@ export class Studio3DEngine {
         const lg = this.pixelBuffer[si + 1] * normScale * baseExp * wbG * vig;
         const lb = this.pixelBuffer[si + 2] * normScale * baseExp * wbB * vig;
 
-        const r = acesToSrgb(lr);
-        const g = acesToSrgb(lg);
-        const b = acesToSrgb(lb);
+        let r = acesToSrgb(lr);
+        let g = acesToSrgb(lg);
+        let b = acesToSrgb(lb);
+
+        if (cam.monochrome) {
+          // Classic high-contrast studio B&W conversion (Leica/Silver gelatin feel)
+          const mono = 0.299 * r + 0.587 * g + 0.114 * b;
+          const mNorm = mono / 255;
+          const sCurve = mNorm < 0.5 ? 2 * mNorm * mNorm : 1 - Math.pow(-2 * mNorm + 2, 2) / 2;
+          const bw = Math.round((mono * 0.65 + sCurve * 255 * 0.35));
+          r = g = b = Math.min(255, Math.max(0, bw));
+        }
 
         out[di] = r;
         out[di + 1] = g;
