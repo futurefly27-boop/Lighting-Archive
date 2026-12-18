@@ -32,7 +32,7 @@
     <nav class="topbar-tabs" aria-label="작업 모드 전환">
       <button class="mode-tab active" data-mode="studio" type="button">STUDIO</button>
       <button class="mode-tab" data-mode="archive" type="button">
-        ARCHIVE <span id="archiveCountBadge" class="badge">12</span>
+        ARCHIVE <span id="archiveCountBadge" class="badge">14</span>
       </button>
     </nav>
 
@@ -123,7 +123,7 @@
           <!-- Equipment Section -->
           <section class="inspector-section">
             <div class="section-title">
-              <span>Equipment (장비 · 디퓨저)</span>
+              <span>Equipment</span>
               <span id="lightMediaTag" class="media-mini-pill video">🎬 영상</span>
             </div>
 
@@ -181,6 +181,7 @@
                 <option value="none">None (색온도 그대로)</option>
                 <option value="cto">CTO Warm (따뜻한 텅스텐)</option>
                 <option value="ctb">CTB Cool (차가운 블루)</option>
+                <option value="violet">Violet Purple (보라색 튜브 무드)</option>
                 <option value="cyan">Cyan Neon (시안 시네마틱)</option>
                 <option value="magenta">Magenta Neon (마젠타)</option>
                 <option value="amber">Amber Gold (골드 림라이트)</option>
@@ -224,13 +225,24 @@
           </div>
 
           <div class="toolbar-group">
-            <label class="toolbar-label" for="selectBackdrop">배경지</label>
-            <select id="selectBackdrop" class="select-compact">
+            <label class="toolbar-label" for="selectBackdrop">배경</label>
+            <select id="selectBackdrop" class="select-compact" title="배경지 컬러톤">
               <option value="charcoal">다크 차콜</option>
               <option value="gray">뉴트럴 그레이</option>
               <option value="white">퓨어 화이트</option>
+              <option value="beige">웜 베이지 · 샌드</option>
+              <option value="sage">세이지 그린</option>
+              <option value="rose">더스티 로즈</option>
+              <option value="sky">파스텔 스카이</option>
+              <option value="terracotta">테라코타 브라운</option>
               <option value="blue">딥 네이비</option>
               <option value="green">크로마 그린</option>
+            </select>
+            <select id="selectBackdropStyle" class="select-compact" title="배경 질감·무드">
+              <option value="matte">매트 호리존</option>
+              <option value="gradient">백라이트 그라데이션</option>
+              <option value="canvas">잔잔한 캔버스</option>
+              <option value="curtain">다크 주름 커튼·튜브</option>
             </select>
           </div>
         </div>
@@ -325,11 +337,18 @@
             <canvas id="histogramCanvas" width="360" height="58" title="실시간 RGB 히스토그램"></canvas>
           </div>
           <div class="preview-tools">
-            <span id="exposureReadout" class="exposure-readout">EV 0.0</span>
+            <div class="shot-size-group" role="group" aria-label="샷 사이즈 선택">
+              <button class="shot-btn" data-shot="bust" type="button" title="가슴 위 클로즈업 (프로필·뷰티)">바스트</button>
+              <button class="shot-btn active" data-shot="waist" type="button" title="허리 위 미디엄 (인터뷰·유튜브)">웨이스트</button>
+              <button class="shot-btn" data-shot="full" type="button" title="머리~발끝 전신 (룩북·토크쇼)">풀샷</button>
+            </div>
             <div class="preview-tool-btns">
               <button id="btnToggleGrid" class="mini-toggle active" type="button" title="AF·구도 가이드">AF</button>
               <button id="btnToggleHist" class="mini-toggle active" type="button" title="히스토그램 표시">HIST</button>
             </div>
+          </div>
+          <div class="exposure-row">
+            <span id="exposureReadout" class="exposure-readout">EV 0.0</span>
           </div>
         </div>
 
@@ -414,6 +433,7 @@
         <button class="filter-chip" data-tag="영상용" type="button">🎬 영상용</button>
         <button class="filter-chip" data-tag="인터뷰/유튜브" type="button">인터뷰/유튜브</button>
         <button class="filter-chip" data-tag="프로필/증명" type="button">프로필/증명</button>
+        <button class="filter-chip" data-tag="풀샷/전신" type="button">풀샷/전신</button>
         <button class="filter-chip" data-tag="인물" type="button">인물</button>
         <button class="filter-chip" data-tag="시네마틱" type="button">시네마틱</button>
         <button class="filter-chip" data-tag="제품" type="button">제품</button>

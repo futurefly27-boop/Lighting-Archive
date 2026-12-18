@@ -453,27 +453,56 @@ export function renderPhotorealisticPortraitPreview({
     Math.pow(wbRef.b / Math.max(1, wbCam.b), 0.62) *
     (cam.kelvin < 5600 ? 1 + (5600 - cam.kelvin) / 12000 : 1);
 
-  // Camera framing transform: focal length (24..135mm) + camera distance (z) controls portrait zoom!
+  // Camera framing transform: shotSize (bust / waist / full) + focal length + camera distance!
   const focal = cam.focal || 85;
   const camZ = Math.max(1.2, cam.pos?.z || 2.6);
   const camXOffset = (cam.pos?.x || 0) * 0.08;
-  const zoomFactor = (focal / 62) * (2.5 / camZ);
+  const shotSize = state.shotSize || "waist";
 
   const srcW = relightData.width;
   const srcH = relightData.height;
   const srcAspect = srcW / Math.max(1, srcH);
 
-  // Scale portrait so at 85mm/2.7m (zoom ~1.25) it frames chest-up just like set.a.light 3D!
-  const baseDrawH = relightData.isHeadshot
-    ? height * 0.94 * Math.max(0.75, Math.min(1.5, zoomFactor * 0.92))
-    : height * 1.48 * Math.max(0.62, Math.min(1.85, zoomFactor * 1.05));
+  // Subtle fine-zoom response to focal length & camera distance around the selected shot size
+  const focalFine = Math.max(0.84, Math.min(1.18, Math.pow(focal / 65, 0.22) * Math.pow(2.6 / camZ, 0.2)));
+
+  let baseDrawH;
+  let headTopMargin;
+  if (relightData.isHeadshot) {
+    const mult = shotSize === "bust" ? 1.06 : shotSize === "full" ? 0.78 : 0.92;
+    baseDrawH = height * mult * focalFine;
+    headTopMargin = height * (shotSize === "full" ? 0.14 : 0.06);
+  } else {
+    // Full-body model (head-to-toe):
+    // bust  -> chest & face close-up
+    // waist -> classic interview / YouTube waist-up
+    // full  -> complete head-to-shoes lookbook / stage full shot!
+    if (shotSize === "bust") {
+      baseDrawH = height * 2.48 * focalFine;
+      headTopMargin = height * 0.06;
+    } else if (shotSize === "full") {
+      baseDrawH = height * 0.87 * Math.min(1.06, Math.max(0.86, focalFine));
+      headTopMargin = height * 0.055;
+    } else {
+      // waist
+      baseDrawH = height * 1.62 * focalFine;
+      headTopMargin = height * 0.065;
+    }
+  }
+
   const drawW = baseDrawH * srcAspect;
   const drawH = baseDrawH;
-
-  // Position top of head cleanly in upper rule-of-thirds (~7%..11% from top edge)
-  const headTopMargin = height * (relightData.isHeadshot ? 0.06 : 0.08);
   const drawX = (width - drawW) * 0.5 - camXOffset * width;
   const drawY = headTopMargin;
+  const feetY = drawY + drawH;
+
+  const backdropStyle = state.backdropStyle || "matte";
+  // Pick floor tube uplight color for curtain style from any BG light or default studio violet
+  const bgTubeLights = parsedLights.filter((pl) => pl.isBgLight);
+  const tubeColor =
+    bgTubeLights.length > 0
+      ? [bgTubeLights[0].cr, bgTubeLights[0].cg, bgTubeLights[0].cb]
+      : [0.58, 0.26, 0.92];
 
   // Filmic ACES-like shoulder curve (preserves creamy skin tones, NEVER chalk-white!)
   const filmic = (v) => {
@@ -506,28 +535,82 @@ export function renderPhotorealisticPortraitPreview({
       const vigX = (xn - 0.5) * 1.45;
       const vignette = Math.max(0.52, 1 - (vigX * vigX + vigY * vigY) * 0.24);
 
-      // ---- 1. Render Studio Cyclorama Backdrop ----
-      let bR = bgBaseR * ambientLevel * 0.72;
-      let bG = bgBaseG * ambientLevel * 0.72;
-      let bB = bgBaseB * ambientLevel * 0.72;
+      // ---- 1. Render Studio Cyclorama Backdrop (Color + Calm Texture / Gradient / Curtain Tube Wash) ----
+      let texMod = 1.0;
+      if (backdropStyle === "canvas") {
+        // Calm hand-painted linen/canvas studio mottle (smooth multi-frequency organic waves)
+        const c1 = Math.sin(xn * 9.5 + yn * 5.2) * Math.cos(yn * 7.8 - xn * 4.1);
+        const c2 = Math.sin(xn * 21.0 - yn * 16.5) * 0.45;
+        const c3 = Math.cos((xn + yn) * 34.0) * 0.2;
+        texMod = 0.92 + (c1 * 0.075 + c2 * 0.045 + c3 * 0.02);
+      } else if (backdropStyle === "curtain") {
+        // Realistic dark draped studio curtain vertical folds
+        const fold =
+          Math.sin(xn * 34.0 + Math.sin(yn * 4.0) * 0.35) * 0.5 +
+          Math.sin(xn * 17.5 + 1.1) * 0.3 +
+          Math.cos(xn * 55.0) * 0.15;
+        texMod = 0.78 + fold * 0.24;
+      }
+
+      let bR = bgBaseR * ambientLevel * 0.76 * texMod;
+      let bG = bgBaseG * ambientLevel * 0.76 * texMod;
+      let bB = bgBaseB * ambientLevel * 0.76 * texMod;
+
+      // Soft natural studio backlight halo when "gradient" style is active
+      if (backdropStyle === "gradient") {
+        const gdx = (xn - 0.5) * (width / height);
+        const gdy = yn - 0.44;
+        const halo = Math.exp(-(gdx * gdx + gdy * gdy) / (0.48 * bokehSpread));
+        const haloAmt = 0.38 * halo;
+        bR += (bgBaseR * 0.85 + 0.14) * haloAmt;
+        bG += (bgBaseG * 0.85 + 0.14) * haloAmt;
+        bB += (bgBaseB * 0.85 + 0.14) * haloAmt;
+      }
+
+      // Floor-upward RGB tube wash along draped curtain folds (inspired by real studio photo!)
+      if (backdropStyle === "curtain") {
+        const upGlow = Math.pow(Math.max(0, yn - 0.18) / 0.82, 1.95);
+        const sideBoost = 0.55 + Math.pow(Math.abs(xn - 0.5) * 1.9, 1.4) * 0.85;
+        const foldCatch = 0.72 + (texMod - 0.78) * 1.45;
+        const tubeAmt = upGlow * sideBoost * foldCatch * 0.52;
+        bR += tubeColor[0] * tubeAmt;
+        bG += tubeColor[1] * tubeAmt;
+        bB += tubeColor[2] * tubeAmt;
+      }
 
       for (let i = 0; i < parsedLights.length; i++) {
         const pl = parsedLights[i];
-        // Light spill center on backdrop
-        const poolX = 0.5 + pl.l.x * (pl.isBgLight ? 0.26 : -0.14);
-        const poolY = Math.max(0.15, Math.min(0.88, 0.72 - (pl.l.y - 0.8) * 0.26));
+        const poolX = 0.5 + pl.l.x * (pl.isBgLight ? 0.24 : -0.14);
+        const poolY = Math.max(0.15, Math.min(0.92, 0.76 - (pl.l.y - 0.6) * 0.26));
         const dxp = (xn - poolX) * (width / height);
         const dyp = yn - poolY;
-        const radius = (pl.isBgLight ? 0.62 : 0.78) * bokehSpread * (0.7 + pl.softness * 0.55);
+        const radius = (pl.isBgLight ? 0.68 : 0.82) * bokehSpread * (0.72 + pl.softness * 0.55);
         const falloff = Math.exp(-(dxp * dxp + dyp * dyp) / (radius * radius));
 
-        // Grid cuts spill on the background drastically (real cinematography behavior!)
-        const gridCut = pl.l.diffuser === "grid_30" && !pl.isBgLight ? 0.22 : 1.0;
-        const bgWeight = (pl.isBgLight ? 0.95 : 0.34) * pl.powerNorm * falloff * gridCut;
+        const gridCut = pl.l.diffuser === "grid_30" && !pl.isBgLight ? 0.2 : 1.0;
+        const bgWeight = (pl.isBgLight ? 0.85 : 0.32) * pl.powerNorm * falloff * gridCut;
 
-        bR += bgBaseR * pl.cr * bgWeight + pl.cr * bgWeight * 0.14;
-        bG += bgBaseG * pl.cg * bgWeight + pl.cg * bgWeight * 0.14;
-        bB += bgBaseB * pl.cb * bgWeight + pl.cb * bgWeight * 0.14;
+        bR += (bgBaseR * pl.cr * bgWeight + pl.cr * bgWeight * 0.18) * texMod;
+        bG += (bgBaseG * pl.cg * bgWeight + pl.cg * bgWeight * 0.18) * texMod;
+        bB += (bgBaseB * pl.cb * bgWeight + pl.cb * bgWeight * 0.18) * texMod;
+      }
+
+      // Soft studio floor horizon & shoe contact shadow in Full Shot mode!
+      if (shotSize === "full" && !relightData.isHeadshot) {
+        const floorLineY = feetY / height - 0.06;
+        if (yn > floorLineY) {
+          const floorT = Math.min(1, (yn - floorLineY) / 0.12);
+          bR *= 1 - floorT * 0.12;
+          bG *= 1 - floorT * 0.12;
+          bB *= 1 - floorT * 0.12;
+        }
+        const sdx = (x - (drawX + drawW * 0.5)) / (drawW * 0.44);
+        const sdy = (y - (feetY - drawH * 0.015)) / Math.max(8, height * 0.032);
+        const shoeShadow = Math.exp(-(sdx * sdx + sdy * sdy) * 1.4);
+        const shadowDarken = 1 - shoeShadow * 0.52;
+        bR *= shadowDarken;
+        bG *= shadowDarken;
+        bB *= shadowDarken;
       }
 
       let finalR = bR * vignette;

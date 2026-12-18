@@ -4,11 +4,13 @@
 
 import {
   BACKDROP_COLORS,
+  BACKDROP_STYLES,
   BUILTIN_PRESETS,
   DIFFUSER_SPECS,
   EQUIPMENT_CATALOG,
   LIGHT_MODELS,
   SHAPER_SPECS,
+  SHOT_SIZES,
   SUBJECT_LABELS,
   computeAimAngles,
   kelvinToRGB,
@@ -35,8 +37,10 @@ const initialPreset = deepClone(BUILTIN_PRESETS[0]);
 const state = {
   title: initialPreset.title,
   media: initialPreset.media || "video",
+  shotSize: initialPreset.shotSize || "waist",
   subject: initialPreset.subject,
   backdrop: initialPreset.backdrop,
+  backdropStyle: initialPreset.backdropStyle || "matte",
   ambient: initialPreset.ambient,
   camera: initialPreset.camera,
   lights: initialPreset.lights,
@@ -107,6 +111,7 @@ const els = {
   valAmbient: $("valAmbient"),
   selectSubject: $("selectSubject"),
   selectBackdrop: $("selectBackdrop"),
+  selectBackdropStyle: $("selectBackdropStyle"),
   studioLoadingBadge: $("studioLoadingBadge"),
 
   // Camera controls
@@ -440,9 +445,13 @@ function renderStageToolbar() {
   els.valAmbient.textContent = `${state.ambient}%`;
   els.selectSubject.value = state.subject;
   els.selectBackdrop.value = state.backdrop;
+  els.selectBackdropStyle.value = state.backdropStyle || "matte";
 
   document.querySelectorAll(".media-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.media === state.media);
+  });
+  document.querySelectorAll(".shot-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.shot === (state.shotSize || "waist"));
   });
 }
 
@@ -471,7 +480,7 @@ function renderCameraControls() {
 function renderSetlist() {
   const c = state.camera;
   els.setlistCamSummary.textContent = `${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso}`;
-  els.setlistBgSummary.textContent = BACKDROP_COLORS[state.backdrop]?.label || state.backdrop;
+  els.setlistBgSummary.textContent = `${BACKDROP_COLORS[state.backdrop]?.label || state.backdrop} · ${BACKDROP_STYLES[state.backdropStyle]?.short || "매트"}`;
   els.setlistSubjSummary.textContent =
     state.subject === "portrait"
       ? studio.portraitMeta?.name || "기본 모델 (20대 한국인)"
@@ -686,6 +695,8 @@ function renderArchiveGrid() {
           <span class="archive-light-count">${item.lights.length} LIGHTS</span>
         </div>
         <div class="card-tags">
+          ${item.shotSize ? `<span class="tag-pill" style="color:var(--accent)">${SHOT_SIZES[item.shotSize]?.short || item.shotSize}</span>` : ""}
+          ${item.backdrop ? `<span class="tag-pill">${BACKDROP_COLORS[item.backdrop]?.label || item.backdrop}</span>` : ""}
           ${(item.tags || []).map((t) => `<span class="tag-pill">${escapeHtml(t)}</span>`).join("")}
           ${item.reference ? `<span class="tag-pill ref-pill">${escapeHtml(item.reference)}</span>` : item.builtin ? `<span class="tag-pill">추천 레시피</span>` : `<span class="tag-pill" style="color:var(--accent)">내 저장</span>`}
         </div>
@@ -758,8 +769,10 @@ function loadItemIntoStudio(item) {
   const cloned = deepClone(item);
   state.title = cloned.title;
   state.media = cloned.media || ((cloned.tags || []).includes("영상용") ? "video" : "photo");
+  state.shotSize = cloned.shotSize || "waist";
   state.subject = cloned.subject || "portrait";
   state.backdrop = cloned.backdrop || "charcoal";
+  state.backdropStyle = cloned.backdropStyle || "matte";
   state.ambient = cloned.ambient ?? 15;
   state.camera = cloned.camera;
   state.lights = cloned.lights;
@@ -796,12 +809,15 @@ function confirmSaveArchive() {
   const notes = els.saveNotesInput.value.trim();
 
   const mediaTag = state.media === "video" ? "영상용" : "사진용";
-  const mergedTags = Array.from(new Set([mediaTag, ...(tags.length ? tags : ["인물"])]));
+  const shotTag = state.shotSize === "full" ? ["풀샷/전신"] : [];
+  const mergedTags = Array.from(new Set([mediaTag, ...shotTag, ...(tags.length ? tags : ["인물"])]));
 
   const newItem = {
     id: `user_${Date.now()}`,
     builtin: false,
     media: state.media,
+    shotSize: state.shotSize,
+    backdropStyle: state.backdropStyle,
     title,
     tags: mergedTags,
     notes,
@@ -1179,6 +1195,19 @@ function bindEvents() {
   els.selectBackdrop.addEventListener("change", (e) => {
     state.backdrop = e.target.value;
     syncAll();
+  });
+  els.selectBackdropStyle.addEventListener("change", (e) => {
+    state.backdropStyle = e.target.value;
+    syncAll();
+  });
+
+  // Shot size buttons (Bust / Waist / Full)
+  document.querySelectorAll(".shot-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.shotSize = btn.dataset.shot;
+      syncAll();
+      showToast(`구도 변경: ${SHOT_SIZES[state.shotSize]?.label || state.shotSize}`);
+    });
   });
 
   // Camera EXIF controls

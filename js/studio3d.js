@@ -121,6 +121,9 @@ export class Studio3DEngine {
     this.currentState = null;
     this.previewDirty = true;
     this.lastPreviewTime = 0;
+    this._backdropTexCache = new Map();
+    this._lastBackdropStyle = null;
+    this.floorTubesGroup = null;
 
     // Portrait Asset & Relight Data
     this.portraitCanvas = null;
@@ -385,7 +388,75 @@ export class Studio3DEngine {
       sweepGroup.add(pole);
     });
 
+    // Optional floor RGB tube props (shown when "curtain" style is selected!)
+    this.floorTubesGroup = new THREE.Group();
+    this.floorTubeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: new THREE.Color("#a855f7"),
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    });
+    const tubeGeo = new THREE.CylinderGeometry(0.022, 0.022, 1.15, 14);
+    const tubeL = new THREE.Mesh(tubeGeo, this.floorTubeMat);
+    tubeL.rotation.z = Math.PI / 2;
+    tubeL.rotation.y = 0.25;
+    tubeL.position.set(-1.15, 0.04, -1.35);
+
+    const tubeR = new THREE.Mesh(tubeGeo, this.floorTubeMat);
+    tubeR.rotation.z = Math.PI / 2;
+    tubeR.rotation.y = -0.25;
+    tubeR.position.set(1.15, 0.04, -1.35);
+
+    this.floorTubesGroup.add(tubeL, tubeR);
+    this.floorTubesGroup.visible = false;
+    sweepGroup.add(this.floorTubesGroup);
+
     this.roomGroup.add(sweepGroup);
+  }
+
+  _getBackdropStyleTexture(style) {
+    if (style === "matte" || style === "gradient") return null;
+    if (this._backdropTexCache.has(style)) return this._backdropTexCache.get(style);
+
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext("2d");
+
+    if (style === "canvas") {
+      // Calm hand-painted linen/canvas studio texture
+      ctx.fillStyle = "#e6e6e6";
+      ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 65; i++) {
+        const x = Math.random() * 512;
+        const y = Math.random() * 512;
+        const r = 35 + Math.random() * 95;
+        const g = ctx.createRadialGradient(x, y, 4, x, y, r);
+        const shade = Math.random() > 0.5 ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.11)";
+        g.addColorStop(0, shade);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+    } else if (style === "curtain") {
+      // Soft draped studio curtain vertical folds
+      for (let x = 0; x < 512; x++) {
+        const v =
+          185 +
+          Math.sin((x / 512) * Math.PI * 18) * 42 +
+          Math.sin((x / 512) * Math.PI * 9 + 1.2) * 22;
+        const b = Math.max(85, Math.min(245, Math.round(v)));
+        ctx.fillStyle = `rgb(${b},${b},${b})`;
+        ctx.fillRect(x, 0, 1, 512);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    this._backdropTexCache.set(style, tex);
+    return tex;
   }
 
   _buildCameraRigMesh() {
@@ -847,6 +918,21 @@ export class Studio3DEngine {
 
     const bgHex = BACKDROP_COLORS[state.backdrop]?.hex || BACKDROP_COLORS.charcoal.hex;
     this.backdropMat.color.set(bgHex);
+
+    const bgStyle = state.backdropStyle || "matte";
+    if (this._lastBackdropStyle !== bgStyle) {
+      this._lastBackdropStyle = bgStyle;
+      this.backdropMat.map = this._getBackdropStyleTexture(bgStyle);
+      this.backdropMat.needsUpdate = true;
+    }
+    if (this.floorTubesGroup) {
+      this.floorTubesGroup.visible = bgStyle === "curtain";
+      if (bgStyle === "curtain") {
+        const bgLight = (state.lights || []).find((l) => l.on && l.role === "BG");
+        const tubeHex = bgLight ? getEffectiveLightColor(bgLight) : "#a855f7";
+        this.floorTubeMat.emissive.set(tubeHex);
+      }
+    }
 
     this.ambientLight.intensity = 0.05 + (state.ambient / 100) * 1.15;
 
