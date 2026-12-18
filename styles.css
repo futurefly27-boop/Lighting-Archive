@@ -788,9 +788,90 @@ input[type="range"] {
 }
 
 .preview-wrap {
-  padding: 9px;
+  padding: 7px 9px 8px;
   border-bottom: 1px solid var(--border);
   background: #0d0f14;
+}
+
+.preview-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.preview-mode-toggle {
+  display: inline-flex;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.mode-pill {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.mode-pill:hover {
+  color: var(--text-main);
+}
+.mode-pill.active {
+  background: var(--accent);
+  color: #0e1015;
+  font-weight: 700;
+}
+
+.preview-photo-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.photo-upload-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px dashed rgba(234, 179, 8, 0.55);
+  background: rgba(234, 179, 8, 0.08);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.photo-upload-chip:hover {
+  background: rgba(234, 179, 8, 0.18);
+  border-color: var(--accent);
+}
+
+.photo-reset-chip {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.photo-reset-chip:hover {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.5);
 }
 
 .preview-frame {

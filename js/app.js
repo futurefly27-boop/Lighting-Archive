@@ -37,6 +37,7 @@ const state = {
   media: initialPreset.media || "photo",
   shotSize: initialPreset.shotSize || "bust",
   subject: initialPreset.subject,
+  previewMode: "photo",
   backdrop: initialPreset.backdrop,
   backdropStyle: initialPreset.backdropStyle || "matte",
   ambient: initialPreset.ambient,
@@ -138,6 +139,11 @@ const els = {
   btnToggleBw: $("btnToggleBw"),
   btnToggleGrid: $("btnToggleGrid"),
   btnToggleHist: $("btnToggleHist"),
+  btnPreviewPhoto: $("btnPreviewPhoto"),
+  btnPreview3d: $("btnPreview3d"),
+  btnUploadPhotoModel: $("btnUploadPhotoModel"),
+  btnResetPhotoModel: $("btnResetPhotoModel"),
+  customPhotoModelInput: $("customPhotoModelInput"),
 
   // Setlist
   setlistCamSummary: $("setlistCamSummary"),
@@ -464,6 +470,13 @@ function renderStageToolbar() {
   els.btnToggleBw.classList.toggle("active", Boolean(state.camera.monochrome));
   els.btnToggleMist.classList.toggle("active", Boolean(state.camera.proMist));
   els.btnToggleHaze.classList.toggle("active", Boolean(state.haze));
+
+  const isPhotoMode = (state.previewMode || "photo") === "photo";
+  els.btnPreviewPhoto.classList.toggle("active", isPhotoMode);
+  els.btnPreview3d.classList.toggle("active", !isPhotoMode);
+  const hasCustomPhoto = Boolean(studio.photoModels?.custom);
+  els.btnResetPhotoModel.hidden = !hasCustomPhoto;
+  els.btnUploadPhotoModel.textContent = hasCustomPhoto ? "사진 변경" : "+ 내 사진";
 }
 
 function renderCameraControls() {
@@ -636,9 +649,13 @@ function getItemResultPhoto(item) {
   if (photoOverrides[item.id]) return photoOverrides[item.id];
   if (item.customPhoto) return item.customPhoto;
   if (item.previewImg) return item.previewImg;
-  if (renderedThumbCache.has(item.id)) return renderedThumbCache.get(item.id);
-  const url = studio.renderSnapshotForState(item);
-  renderedThumbCache.set(item.id, url);
+  const cacheKey = `${item.id}_${state.previewMode || "photo"}_${studio.photoModels?.customName || "default"}`;
+  if (renderedThumbCache.has(cacheKey)) return renderedThumbCache.get(cacheKey);
+  const url = studio.renderSnapshotForState({
+    ...item,
+    previewMode: state.previewMode || "photo",
+  });
+  renderedThumbCache.set(cacheKey, url);
   return url;
 }
 
@@ -1317,6 +1334,45 @@ function bindEvents() {
     state.camera.proMist = !state.camera.proMist;
     syncAll();
     showToast(state.camera.proMist ? "Black Pro-Mist 1/4 필터 켜짐" : "Pro-Mist 필터 꺼짐");
+  });
+  els.btnPreviewPhoto.addEventListener("click", () => {
+    state.previewMode = "photo";
+    syncAll();
+    showToast("실사 프리뷰 모드 — 3D 스튜디오 조명·배경 + 실사 모델 합성");
+  });
+  els.btnPreview3d.addEventListener("click", () => {
+    state.previewMode = "3d";
+    syncAll();
+    showToast("3D 렌더 모드 — 가상 3D 모델 그대로 카메라 렌더");
+  });
+  els.customPhotoModelInput.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { name, alreadyTransparent } = await studio.setCustomPhotoModel(file);
+      state.previewMode = "photo";
+      if (state.subject !== "portrait" && state.subject !== "portrait_head") {
+        state.subject = "portrait";
+      }
+      renderedThumbCache.clear();
+      syncAll();
+      showToast(
+        alreadyTransparent
+          ? `"${name}" 누끼 사진 적용 완료! 모든 조명 세팅에 바로 대입돼요.`
+          : `"${name}" 배경 자동 제거 완료! 이제 내 사진으로 조명을 확인하세요.`
+      );
+    } catch (err) {
+      console.error(err);
+      showToast("사진을 불러오지 못했어요. PNG/JPG 인물 사진을 선택해 주세요.");
+    } finally {
+      e.target.value = "";
+    }
+  });
+  els.btnResetPhotoModel.addEventListener("click", () => {
+    studio.clearCustomPhotoModel();
+    renderedThumbCache.clear();
+    syncAll();
+    showToast("기본 20대 한국인 스튜디오 모델로 돌아왔어요.");
   });
   els.btnToggleBw.addEventListener("click", () => {
     state.camera.monochrome = !state.camera.monochrome;

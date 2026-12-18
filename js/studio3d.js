@@ -14,6 +14,15 @@ import {
   getEffectiveLightColor,
   kelvinToRGB,
 } from "./presets.js";
+import {
+  MODEL_LANDMARKS,
+  buildPortraitRelightData,
+  flipCanvasHorizontally,
+  loadImage,
+  mirrorLandmarksX,
+  processPortraitCutout,
+  renderPhotorealisticPortraitPreview,
+} from "./portrait-relight.js";
 
 const MODEL_PATHS = {
   michelle: "./assets/models/Michelle.glb",
@@ -21,6 +30,8 @@ const MODEL_PATHS = {
   lee_col: "./assets/models/LeePerrySmith/Map-COL.jpg",
   lee_norm: "./assets/models/LeePerrySmith/Infinite-Level_02_Tangent_SmoothUV.jpg",
   lee_spec: "./assets/models/LeePerrySmith/Map-SPEC.jpg",
+  photo_front: "./assets/model-korean-female.png",
+  photo_side_r: "./assets/model-korean-female-34.png",
 };
 
 export class Studio3DEngine {
@@ -129,6 +140,15 @@ export class Studio3DEngine {
     };
     this.modelMeta = { name: "3D 전신 여성 (Michelle)" };
 
+    // Hybrid Photorealistic Camera Preview Models (Front, Right 3/4, Left 3/4, User Custom Cutout)
+    this.photoModels = {
+      front: null,
+      side_r: null,
+      side_l: null,
+      custom: null,
+      customName: null,
+    };
+
     // Backdrop geometry & textures
     this._backdropTexCache = new Map();
     this._lastBackdropStyle = null;
@@ -147,10 +167,11 @@ export class Studio3DEngine {
     this.resize();
     this._animate();
 
-    // Preload both 3D human models (Michelle + LeePerrySmith 400KB) so all 22 recipe thumbnails render immediately!
+    // Preload 3D human models + photorealistic Korean studio models so all 36 recipe thumbnails render immediately!
     Promise.all([
       this._ensureModelLoaded("portrait"),
       this._ensureModelLoaded("portrait_head"),
+      this._preloadPhotoModels(),
     ]).finally(() => {
       this._lastSubject = null;
       if (this.currentState) this.syncState(this.currentState);
@@ -211,6 +232,65 @@ export class Studio3DEngine {
     }
 
     return null;
+  }
+
+  // ================= HYBRID PHOTOREALISTIC MODEL LOADERS =================
+  async _preloadPhotoModels() {
+    try {
+      const [frontImg, sideImg] = await Promise.all([
+        loadImage(MODEL_PATHS.photo_front),
+        loadImage(MODEL_PATHS.photo_side_r),
+      ]);
+
+      const frontCut = processPortraitCutout(frontImg, { removeBg: false, maxWidth: 520 });
+      this.photoModels.front = buildPortraitRelightData(frontCut.canvas, MODEL_LANDMARKS.front);
+
+      const sideRCut = processPortraitCutout(sideImg, { removeBg: false, maxWidth: 520 });
+      this.photoModels.side_r = buildPortraitRelightData(sideRCut.canvas, MODEL_LANDMARKS.side_r);
+
+      const sideLCanvas = flipCanvasHorizontally(sideRCut.canvas);
+      this.photoModels.side_l = buildPortraitRelightData(
+        sideLCanvas,
+        mirrorLandmarksX(MODEL_LANDMARKS.side_r)
+      );
+
+      this.previewDirty = true;
+    } catch (err) {
+      console.warn("Photorealistic preview model preload failed:", err);
+    }
+  }
+
+  _getActivePhotoRelightData(angleMode = "eye") {
+    if (this.photoModels.custom) return this.photoModels.custom;
+    if (angleMode === "side_r" && this.photoModels.side_r) return this.photoModels.side_r;
+    if (angleMode === "side_l" && this.photoModels.side_l) return this.photoModels.side_l;
+    return this.photoModels.front;
+  }
+
+  async setCustomPhotoModel(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImage(url);
+      const { canvas, alreadyTransparent } = processPortraitCutout(img, {
+        removeBg: true,
+        tolerance: 42,
+        maxWidth: 560,
+      });
+      this.photoModels.custom = buildPortraitRelightData(canvas, null);
+      this.photoModels.customName = file.name.replace(/\.[^.]+$/, "");
+      this.previewDirty = true;
+      this.renderCameraPreview(true);
+      return { name: this.photoModels.customName, alreadyTransparent };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  clearCustomPhotoModel() {
+    this.photoModels.custom = null;
+    this.photoModels.customName = null;
+    this.previewDirty = true;
+    this.renderCameraPreview(true);
   }
 
   /**
@@ -1313,107 +1393,144 @@ export class Studio3DEngine {
     this.helperGroup.visible = false;
     this.lightsGroup.visible = false;
 
+    const previewMode = this.currentState.previewMode || "photo";
+    const isHumanSubject =
+      this.currentState.subject === "portrait" || this.currentState.subject === "portrait_head";
+    const relightData =
+      previewMode === "photo" && isHumanSubject
+        ? this._getActivePhotoRelightData(cam.angle || "eye")
+        : null;
+
     const prevEnv = this.scene.environmentIntensity;
     // Keep subtle physical bounce reflection scaled to Studiolight ambient
     this.scene.environmentIntensity = 0.04 + (this.currentState.ambient / 100) * 0.22;
+
+    // In Hybrid Photo Preview mode, hide 3D mannequin ONLY during offscreen camera capture
+    // so pixelBuffer captures the REAL 3D studio backdrop (paper/curtain/RGB tubes/Haze/lights)!
+    if (relightData) {
+      this.subjectGroup.visible = false;
+    }
 
     this.renderer.setRenderTarget(this.renderTarget);
     this.renderer.render(this.scene, this.studioCamera);
     this.renderer.readRenderTargetPixels(this.renderTarget, 0, 0, w, h, this.pixelBuffer);
     this.renderer.setRenderTarget(null);
 
+    if (relightData) {
+      this.subjectGroup.visible = true;
+    }
     this.scene.environmentIntensity = prevEnv;
     this.editorLightGroup.visible = true;
     this.helperGroup.visible = true;
     this.lightsGroup.visible = true;
 
     const { gain } = this.computeExposureGain(cam);
-    const wbRef = kelvinToRGB(5600);
-    const wbCam = kelvinToRGB(cam.kelvin || 5600);
-    const wbR =
-      Math.pow(wbRef.r / Math.max(1, wbCam.r), 0.62) *
-      (cam.kelvin > 5600 ? 1 + (cam.kelvin - 5600) / 16000 : 1);
-    const wbG = Math.pow(wbRef.g / Math.max(1, wbCam.g), 0.4);
-    const wbB =
-      Math.pow(wbRef.b / Math.max(1, wbCam.b), 0.62) *
-      (cam.kelvin < 5600 ? 1 + (5600 - cam.kelvin) / 12000 : 1);
-
-    const out = this.previewImageData.data;
-    const histR = new Uint32Array(64);
-    const histG = new Uint32Array(64);
-    const histB = new Uint32Array(64);
-    const histL = new Uint32Array(64);
-
-    // Neutral, physically honest ACES Tone Mapping (accurate Kelvin/Gel color with zero LUT bias!)
-    const normScale = this.useFloatRT ? 1.0 : 1 / 255;
-    const baseExp = 1.06 * gain;
     const proMist = Boolean(cam.proMist);
 
-    // Subtle ISO-linked sensor noise
-    const isoNoise = Math.max(0, Math.log2(Math.max(100, cam.iso || 100) / 100) * 2.2);
+    let histR, histG, histB, histL;
 
-    const acesToSrgb01 = (v) => {
-      if (v <= 0) return 0;
-      const mapped = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14);
-      const clamped = Math.max(0, Math.min(1, mapped));
-      return clamped <= 0.0031308
-        ? clamped * 12.92
-        : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
-    };
+    if (relightData) {
+      const hist = renderPhotorealisticPortraitPreview({
+        ctx: this.previewCtx,
+        width: w,
+        height: h,
+        relightData,
+        state: this.currentState,
+        exposureGain: gain,
+        bgPixelBuffer: this.pixelBuffer,
+        useFloatRT: this.useFloatRT,
+      });
+      histR = hist.histR;
+      histG = hist.histG;
+      histB = hist.histB;
+      histL = hist.histL;
+    } else {
+      const wbRef = kelvinToRGB(5600);
+      const wbCam = kelvinToRGB(cam.kelvin || 5600);
+      const wbR =
+        Math.pow(wbRef.r / Math.max(1, wbCam.r), 0.62) *
+        (cam.kelvin > 5600 ? 1 + (cam.kelvin - 5600) / 16000 : 1);
+      const wbG = Math.pow(wbRef.g / Math.max(1, wbCam.g), 0.4);
+      const wbB =
+        Math.pow(wbRef.b / Math.max(1, wbCam.b), 0.62) *
+        (cam.kelvin < 5600 ? 1 + (5600 - cam.kelvin) / 12000 : 1);
 
-    let seed = 1337;
-    const randNoise = () => {
-      seed = (seed * 1664525 + 1013904223) | 0;
-      return ((seed >>> 16) & 0xff) / 255 - 0.5;
-    };
+      const out = this.previewImageData.data;
+      histR = new Uint32Array(64);
+      histG = new Uint32Array(64);
+      histB = new Uint32Array(64);
+      histL = new Uint32Array(64);
 
-    for (let y = 0; y < h; y++) {
-      const srcRow = (h - 1 - y) * w * 4;
-      const dstRow = y * w * 4;
-      const yn = (y / h - 0.5) * 1.4;
-      for (let x = 0; x < w; x++) {
-        const si = srcRow + x * 4;
-        const di = dstRow + x * 4;
-        const xn = (x / w - 0.5) * 1.4;
-        const vig = Math.max(0.76, 1 - (xn * xn + yn * yn) * 0.14);
+      // Neutral, physically honest ACES Tone Mapping (accurate Kelvin/Gel color with zero LUT bias!)
+      const normScale = this.useFloatRT ? 1.0 : 1 / 255;
+      const baseExp = 1.06 * gain;
 
-        const lr = this.pixelBuffer[si] * normScale * baseExp * wbR * vig;
-        const lg = this.pixelBuffer[si + 1] * normScale * baseExp * wbG * vig;
-        const lb = this.pixelBuffer[si + 2] * normScale * baseExp * wbB * vig;
+      // Subtle ISO-linked sensor noise
+      const isoNoise = Math.max(0, Math.log2(Math.max(100, cam.iso || 100) / 100) * 2.2);
 
-        const r01 = acesToSrgb01(lr);
-        const g01 = acesToSrgb01(lg);
-        const b01 = acesToSrgb01(lb);
+      const acesToSrgb01 = (v) => {
+        if (v <= 0) return 0;
+        const mapped = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14);
+        const clamped = Math.max(0, Math.min(1, mapped));
+        return clamped <= 0.0031308
+          ? clamped * 12.92
+          : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+      };
 
-        const grain = isoNoise > 0 ? randNoise() * isoNoise : 0;
-        let r = Math.min(255, Math.max(0, Math.round(r01 * 255 + grain)));
-        let g = Math.min(255, Math.max(0, Math.round(g01 * 255 + grain)));
-        let b = Math.min(255, Math.max(0, Math.round(b01 * 255 + grain)));
+      let seed = 1337;
+      const randNoise = () => {
+        seed = (seed * 1664525 + 1013904223) | 0;
+        return ((seed >>> 16) & 0xff) / 255 - 0.5;
+      };
 
-        if (cam.monochrome) {
-          const mono = 0.299 * r + 0.587 * g + 0.114 * b;
-          const mNorm = mono / 255;
-          const sCurve = mNorm < 0.5 ? 2 * mNorm * mNorm : 1 - Math.pow(-2 * mNorm + 2, 2) / 2;
-          const bw = Math.round(mono * 0.62 + sCurve * 255 * 0.38);
-          r = g = b = Math.min(255, Math.max(0, bw));
-        }
+      for (let y = 0; y < h; y++) {
+        const srcRow = (h - 1 - y) * w * 4;
+        const dstRow = y * w * 4;
+        const yn = (y / h - 0.5) * 1.4;
+        for (let x = 0; x < w; x++) {
+          const si = srcRow + x * 4;
+          const di = dstRow + x * 4;
+          const xn = (x / w - 0.5) * 1.4;
+          const vig = Math.max(0.76, 1 - (xn * xn + yn * yn) * 0.14);
 
-        out[di] = r;
-        out[di + 1] = g;
-        out[di + 2] = b;
-        out[di + 3] = 255;
+          const lr = this.pixelBuffer[si] * normScale * baseExp * wbR * vig;
+          const lg = this.pixelBuffer[si + 1] * normScale * baseExp * wbG * vig;
+          const lb = this.pixelBuffer[si + 2] * normScale * baseExp * wbB * vig;
 
-        if ((x & 1) === 0 && (y & 1) === 0) {
-          histR[r >> 2]++;
-          histG[g >> 2]++;
-          histB[b >> 2]++;
-          const lum = (0.299 * r + 0.587 * g + 0.114 * b) | 0;
-          histL[lum >> 2]++;
+          const r01 = acesToSrgb01(lr);
+          const g01 = acesToSrgb01(lg);
+          const b01 = acesToSrgb01(lb);
+
+          const grain = isoNoise > 0 ? randNoise() * isoNoise : 0;
+          let r = Math.min(255, Math.max(0, Math.round(r01 * 255 + grain)));
+          let g = Math.min(255, Math.max(0, Math.round(g01 * 255 + grain)));
+          let b = Math.min(255, Math.max(0, Math.round(b01 * 255 + grain)));
+
+          if (cam.monochrome) {
+            const mono = 0.299 * r + 0.587 * g + 0.114 * b;
+            const mNorm = mono / 255;
+            const sCurve = mNorm < 0.5 ? 2 * mNorm * mNorm : 1 - Math.pow(-2 * mNorm + 2, 2) / 2;
+            const bw = Math.round(mono * 0.62 + sCurve * 255 * 0.38);
+            r = g = b = Math.min(255, Math.max(0, bw));
+          }
+
+          out[di] = r;
+          out[di + 1] = g;
+          out[di + 2] = b;
+          out[di + 3] = 255;
+
+          if ((x & 1) === 0 && (y & 1) === 0) {
+            histR[r >> 2]++;
+            histG[g >> 2]++;
+            histB[b >> 2]++;
+            const lum = (0.299 * r + 0.587 * g + 0.114 * b) | 0;
+            histL[lum >> 2]++;
+          }
         }
       }
-    }
 
-    this.previewCtx.putImageData(this.previewImageData, 0, 0);
+      this.previewCtx.putImageData(this.previewImageData, 0, 0);
+    }
 
     // Real Optical Black Pro-Mist 1/4 Highlight Halation Bloom!
     if (proMist) {

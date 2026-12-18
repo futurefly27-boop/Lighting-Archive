@@ -342,6 +342,19 @@
 
         <!-- Live Camera Preview + Histogram -->
         <div class="preview-wrap">
+          <div class="preview-mode-bar">
+            <div class="preview-mode-toggle" role="group" aria-label="프리뷰 렌더 모드">
+              <button id="btnPreviewPhoto" class="mode-pill active" type="button" title="3D 스튜디오 조명·배경 + 실사 한국인 모델 하이브리드 프리뷰">실사 프리뷰</button>
+              <button id="btnPreview3d" class="mode-pill" type="button" title="3D 가상 모델 카메라 렌더">3D 렌더</button>
+            </div>
+            <div class="preview-photo-actions">
+              <label for="customPhotoModelInput" id="btnUploadPhotoModel" class="photo-upload-chip" title="배경 빠진 증명사진·누끼 PNG를 올리면 내 얼굴로 모든 조명을 미리 볼 수 있어요">
+                + 내 사진
+              </label>
+              <button id="btnResetPhotoModel" class="photo-reset-chip" type="button" title="기본 스튜디오 모델로 복귀" hidden>기본 ×</button>
+              <input id="customPhotoModelInput" type="file" accept="image/*" hidden />
+            </div>
+          </div>
           <div id="previewFrame" class="preview-frame">
             <canvas id="cameraPreviewCanvas" width="420" height="315"></canvas>
             <div id="afGuideOverlay" class="af-overlay">
