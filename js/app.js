@@ -40,7 +40,15 @@ const state = {
   backdrop: initialPreset.backdrop,
   backdropStyle: initialPreset.backdropStyle || "matte",
   ambient: initialPreset.ambient,
-  camera: { angle: "eye", roll: 0, monochrome: false, ...initialPreset.camera },
+  haze: false,
+  camera: {
+    angle: "eye",
+    roll: 0,
+    monochrome: false,
+    filmLook: "portra",
+    proMist: true,
+    ...initialPreset.camera,
+  },
   lights: initialPreset.lights,
   selectedLightId: initialPreset.lights[0]?.id || null,
   soloLightId: null,
@@ -107,6 +115,7 @@ const els = {
   // Stage toolbar
   rangeAmbient: $("rangeAmbient"),
   valAmbient: $("valAmbient"),
+  btnToggleHaze: $("btnToggleHaze"),
   selectSubject: $("selectSubject"),
   selectBackdrop: $("selectBackdrop"),
   selectBackdropStyle: $("selectBackdropStyle"),
@@ -123,9 +132,11 @@ const els = {
   camKelvin: $("camKelvin"),
   camNd: $("camNd"),
   camAngle: $("camAngle"),
+  camFilmLook: $("camFilmLook"),
   afGuideOverlay: $("afGuideOverlay"),
   histogramCanvas: $("histogramCanvas"),
   exposureReadout: $("exposureReadout"),
+  btnToggleMist: $("btnToggleMist"),
   btnToggleBw: $("btnToggleBw"),
   btnToggleGrid: $("btnToggleGrid"),
   btnToggleHist: $("btnToggleHist"),
@@ -453,6 +464,8 @@ function renderStageToolbar() {
     btn.classList.toggle("active", btn.dataset.shot === (state.shotSize || "waist"));
   });
   els.btnToggleBw.classList.toggle("active", Boolean(state.camera.monochrome));
+  els.btnToggleMist.classList.toggle("active", state.camera.proMist !== false);
+  els.btnToggleHaze.classList.toggle("active", Boolean(state.haze));
 }
 
 function renderCameraControls() {
@@ -466,17 +479,11 @@ function renderCameraControls() {
   els.camKelvin.value = String(c.kelvin);
   els.camNd.value = String(c.nd);
   els.camAngle.value = c.angle || "eye";
+  els.camFilmLook.value = c.filmLook || "portra";
 
   const { evDelta } = studio.computeExposureGain(c);
   const sign = evDelta >= 0 ? "+" : "";
-  const angleShort = CAMERA_ANGLES[c.angle || "eye"]?.short || "아이레벨";
-  const modeNote =
-    state.media === "video"
-      ? `VIDEO ${c.fps || 30}fps`
-      : c.shutter > 250
-      ? "PHOTO HSS"
-      : "PHOTO SYNC";
-  els.exposureReadout.textContent = `${modeNote} · ${angleShort} · EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}${c.monochrome ? " · B&W" : ""}`;
+  els.exposureReadout.textContent = `EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}${c.monochrome ? " · B&W" : ""}`;
 }
 
 function renderSetlist() {
@@ -822,7 +829,14 @@ function loadItemIntoStudio(item) {
   state.backdrop = cloned.backdrop || "charcoal";
   state.backdropStyle = cloned.backdropStyle || "matte";
   state.ambient = cloned.ambient ?? 15;
-  state.camera = { angle: "eye", roll: 0, monochrome: false, ...cloned.camera };
+  state.camera = {
+    angle: "eye",
+    roll: 0,
+    monochrome: false,
+    filmLook: state.camera.filmLook || "portra",
+    proMist: state.camera.proMist !== false,
+    ...cloned.camera,
+  };
   state.lights = cloned.lights;
   state.selectedLightId = cloned.lights[0]?.id || null;
   state.soloLightId = null;
@@ -1219,6 +1233,11 @@ function bindEvents() {
     state.ambient = Number(e.target.value);
     syncAll();
   });
+  els.btnToggleHaze.addEventListener("click", () => {
+    state.haze = !state.haze;
+    syncAll();
+    showToast(state.haze ? "스튜디오 헤이즈(빛줄기) 켜짐" : "스튜디오 헤이즈 꺼짐");
+  });
   els.selectSubject.addEventListener("change", (e) => {
     state.subject = e.target.value;
     syncAll();
@@ -1298,6 +1317,15 @@ function bindEvents() {
     showToast(`카메라 앵글 변경: ${CAMERA_ANGLES[angle]?.label || angle}`);
   });
 
+  els.camFilmLook.addEventListener("change", (e) => {
+    state.camera.filmLook = e.target.value;
+    syncAll();
+  });
+  els.btnToggleMist.addEventListener("click", () => {
+    state.camera.proMist = state.camera.proMist === false ? true : false;
+    syncAll();
+    showToast(state.camera.proMist ? "Black Pro-Mist 1/4 블룸 켜짐" : "Pro-Mist 블룸 꺼짐");
+  });
   els.btnToggleBw.addEventListener("click", () => {
     state.camera.monochrome = !state.camera.monochrome;
     syncAll();

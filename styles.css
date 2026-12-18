@@ -911,17 +911,23 @@ input[type="range"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+}
+
+.exposure-row .select-compact {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 3px 6px;
+  font-size: 11px;
 }
 
 .exposure-readout {
   font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-muted);
+  font-size: 10.5px;
+  color: var(--accent);
   text-align: right;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Subtabs: TOPVIEW / SETLIST */

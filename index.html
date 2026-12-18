@@ -257,6 +257,7 @@
             <label class="toolbar-label" for="rangeAmbient">환경광</label>
             <input id="rangeAmbient" type="range" min="0" max="100" value="14" class="mini-range" />
             <span id="valAmbient" class="num-val">14%</span>
+            <button id="btnToggleHaze" class="chip-btn" type="button" title="스튜디오 헤이즈(안개/빛줄기) 켜기/끄기">Haze</button>
           </div>
         </div>
 
@@ -355,20 +356,28 @@
               <button class="shot-btn" data-shot="full" type="button">풀샷</button>
             </div>
             <div class="preview-tool-btns">
+              <button id="btnToggleMist" class="mini-toggle active" type="button" title="Black Pro-Mist 1/4 할레이션 블룸 필터">MIST</button>
               <button id="btnToggleBw" class="mini-toggle" type="button" title="흑백 모노크롬 프리뷰">B&amp;W</button>
               <button id="btnToggleGrid" class="mini-toggle active" type="button" title="AF·삼분할 가이드">AF</button>
               <button id="btnToggleHist" class="mini-toggle active" type="button" title="RGB 히스토그램">HIST</button>
             </div>
           </div>
           <div class="exposure-row">
-            <select id="camAngle" class="select-compact" title="카메라 촬영 앵글·구도">
-              <option value="eye">정면 아이레벨</option>
-              <option value="side_r">우측 3/4 앵글</option>
-              <option value="side_l">좌측 3/4 앵글</option>
-              <option value="high">하이 앵글 (부감)</option>
-              <option value="low">로우 앵글 (앙각)</option>
-              <option value="dutch">더치 틸트</option>
-            </select>
+            <div style="display:flex;gap:4px;align-items:center;">
+              <select id="camAngle" class="select-compact" title="카메라 촬영 앵글·구도">
+                <option value="eye">정면 아이레벨</option>
+                <option value="side_r">우측 3/4 앵글</option>
+                <option value="side_l">좌측 3/4 앵글</option>
+                <option value="high">하이 앵글 (부감)</option>
+                <option value="low">로우 앵글 (앙각)</option>
+                <option value="dutch">더치 틸트</option>
+              </select>
+              <select id="camFilmLook" class="select-compact" title="필름 색감 LUT">
+                <option value="portra">Portra 400</option>
+                <option value="arri">ARRI Cinema</option>
+                <option value="natural">Natural DSLR</option>
+              </select>
+            </div>
             <span id="exposureReadout" class="exposure-readout">EV 0.0</span>
           </div>
         </div>

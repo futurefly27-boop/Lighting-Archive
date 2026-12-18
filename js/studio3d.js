@@ -251,8 +251,9 @@ export class Studio3DEngine {
         if (node.material) {
           const mats = Array.isArray(node.material) ? node.material : [node.material];
           mats.forEach((m) => {
-            if ("roughness" in m) m.roughness = Math.max(0.58, m.roughness ?? 0.75);
-            if ("metalness" in m) m.metalness = Math.min(0.1, m.metalness ?? 0.02);
+            if ("roughness" in m) m.roughness = Math.max(0.76, m.roughness ?? 0.85);
+            if ("metalness" in m) m.metalness = Math.min(0.05, m.metalness ?? 0.01);
+            if ("envMapIntensity" in m) m.envMapIntensity = 0.25;
             m.needsUpdate = true;
           });
         }
@@ -294,19 +295,20 @@ export class Studio3DEngine {
   _prepareScannedHeadModel(sceneObj, colTex, normTex, specTex) {
     const group = new THREE.Group();
 
+    // True photorealistic skin shading: ZERO plastic clearcoat, warm velvet subsurface sheen!
     const skinMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(0xc2aba0),
+      color: new THREE.Color(0xc5a899),
       map: colTex,
       normalMap: normTex,
-      normalScale: new THREE.Vector2(0.95, 0.95),
+      normalScale: new THREE.Vector2(1.05, 1.05),
       roughnessMap: specTex,
-      roughness: 0.76,
+      roughness: 0.9,
       metalness: 0.0,
-      clearcoat: 0.03,
-      clearcoatRoughness: 0.58,
-      sheen: 0.2,
-      sheenRoughness: 0.72,
-      sheenColor: new THREE.Color(0xf2c8b4),
+      clearcoat: 0.0,
+      sheen: 0.55,
+      sheenRoughness: 0.82,
+      sheenColor: new THREE.Color(0xe08d72), // warm subsurface terminator scatter
+      envMapIntensity: 0.25,
     });
 
     sceneObj.traverse((node) => {
@@ -916,6 +918,23 @@ export class Studio3DEngine {
     spot.target = spotTarget;
     this.scene.add(spot);
 
+    // Soft volumetric haze cone (visible when Haze mode is enabled!)
+    const hazeGeo = new THREE.ConeGeometry(1.15, 3.4, 24, 1, true);
+    hazeGeo.translate(0, -1.7, 0);
+    hazeGeo.rotateX(-Math.PI / 2);
+    const hazeMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.045,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const hazeCone = new THREE.Mesh(hazeGeo, hazeMat);
+    hazeCone.position.z = 0.16;
+    hazeCone.visible = false;
+    headGroup.add(hazeCone);
+
     this.lightsGroup.add(root);
 
     const obj = {
@@ -925,6 +944,8 @@ export class Studio3DEngine {
       headGroup,
       spot,
       spotTarget,
+      hazeCone,
+      hazeMat,
       currentShaper: null,
     };
     this.lightObjects.set(lightData.id, obj);
@@ -933,9 +954,12 @@ export class Studio3DEngine {
   }
 
   _rebuildShaperMesh(obj, lightData) {
+    // Keep volumetric haze cone child intact when rebuilding shaper mesh
+    const keepHaze = obj.hazeCone;
     while (obj.headGroup.children.length > 0) {
       obj.headGroup.remove(obj.headGroup.children[0]);
     }
+    if (keepHaze) obj.headGroup.add(keepHaze);
     obj.currentShaper = lightData.shaper;
 
     // Realistic matte studio black fabric shell (NEVER painted yellow!)
@@ -1212,6 +1236,16 @@ export class Studio3DEngine {
         obj.faceMat.emissive.set(colorHex);
         obj.faceMat.emissiveIntensity = isLit ? 0.65 + (lightData.power / 500) * 1.4 : 0.04;
       }
+      if (obj.hazeCone && obj.hazeMat) {
+        const hazeOn = Boolean(state.haze) && isLit;
+        obj.hazeCone.visible = hazeOn;
+        if (hazeOn) {
+          obj.hazeMat.color.set(colorHex);
+          obj.hazeMat.opacity = Math.min(0.085, 0.02 + (lightData.power / 500) * 0.055);
+          const coneScale = Math.tan(angle) * 0.85;
+          obj.hazeCone.scale.set(coneScale, coneScale, 1.0);
+        }
+      }
     }
 
     this.previewDirty = true;
@@ -1310,20 +1344,29 @@ export class Studio3DEngine {
     const histB = new Uint32Array(64);
     const histL = new Uint32Array(64);
 
-    // True ACES Filmic Tone Mapping + exact sRGB encoding from linear HDR radiance!
+    // True ACES Filmic Tone Mapping + Film LUT Color Science + Subtle Black Lift + ISO Grain + Pro-Mist Halation!
     const normScale = this.useFloatRT ? 1.0 : 1 / 255;
-    const baseExp = 1.08 * gain;
+    const baseExp = 1.04 * gain;
+    const filmLook = cam.filmLook || "portra";
+    const proMist = cam.proMist !== false; // default ON for natural photographic highlight bloom!
 
-    const acesToSrgb = (v) => {
+    // Realistic ISO-linked 35mm sensor micro-grain (kills plastic CG gradients!)
+    const isoNoise = 2.2 + Math.log2(Math.max(100, cam.iso || 100) / 100) * 2.4;
+
+    const acesToSrgb01 = (v) => {
       if (v <= 0) return 0;
       const mapped = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14);
       const clamped = Math.max(0, Math.min(1, mapped));
-      // Exact sRGB transfer curve
-      const srgb =
-        clamped <= 0.0031308
-          ? clamped * 12.92
-          : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
-      return Math.min(255, Math.max(0, Math.round(srgb * 255)));
+      return clamped <= 0.0031308
+        ? clamped * 12.92
+        : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+    };
+
+    // Deterministic fast hash for clean photographic micro-grain (no flickering!)
+    let seed = 1337;
+    const randNoise = () => {
+      seed = (seed * 1664525 + 1013904223) | 0;
+      return ((seed >>> 16) & 0xff) / 255 - 0.5;
     };
 
     for (let y = 0; y < h; y++) {
@@ -1334,22 +1377,47 @@ export class Studio3DEngine {
         const si = srcRow + x * 4;
         const di = dstRow + x * 4;
         const xn = (x / w - 0.5) * 1.4;
-        const vig = Math.max(0.76, 1 - (xn * xn + yn * yn) * 0.14);
+        // Subtle natural full-frame lens vignette
+        const vig = Math.max(0.72, 1 - (xn * xn + yn * yn) * 0.16);
 
-        const lr = this.pixelBuffer[si] * normScale * baseExp * wbR * vig;
-        const lg = this.pixelBuffer[si + 1] * normScale * baseExp * wbG * vig;
-        const lb = this.pixelBuffer[si + 2] * normScale * baseExp * wbB * vig;
+        let lr = this.pixelBuffer[si] * normScale * baseExp * wbR * vig;
+        let lg = this.pixelBuffer[si + 1] * normScale * baseExp * wbG * vig;
+        let lb = this.pixelBuffer[si + 2] * normScale * baseExp * wbB * vig;
 
-        let r = acesToSrgb(lr);
-        let g = acesToSrgb(lg);
-        let b = acesToSrgb(lb);
+        // Film Color Science LUTs (eliminates sterile CG neutral look!)
+        if (filmLook === "portra") {
+          // Kodak Portra 400 inspired: warm golden skin midtones, creamy shadows
+          lr *= 1.045;
+          lg *= 1.005;
+          lb *= 0.945;
+        } else if (filmLook === "arri") {
+          // ARRI Alexa Cinema: rich skin, slightly cool crisp shadows
+          lr *= 1.02;
+          lg *= 1.01;
+          lb *= 1.03;
+        }
+
+        let r01 = acesToSrgb01(lr);
+        let g01 = acesToSrgb01(lg);
+        let b01 = acesToSrgb01(lb);
+
+        // Gentle photographic black-point toe lift (real sensors never clip to flat #000000!)
+        const toe = filmLook === "arri" ? 0.024 : 0.018;
+        r01 = toe + r01 * (1 - toe * 1.15);
+        g01 = toe + g01 * (1 - toe * 1.15);
+        b01 = (filmLook === "arri" ? toe * 1.25 : toe) + b01 * (1 - toe * 1.15);
+
+        // Subtle organic 35mm sensor grain
+        const grain = randNoise() * isoNoise;
+        let r = Math.min(255, Math.max(0, Math.round(r01 * 255 + grain)));
+        let g = Math.min(255, Math.max(0, Math.round(g01 * 255 + grain)));
+        let b = Math.min(255, Math.max(0, Math.round(b01 * 255 + grain)));
 
         if (cam.monochrome) {
-          // Classic high-contrast studio B&W conversion (Leica/Silver gelatin feel)
           const mono = 0.299 * r + 0.587 * g + 0.114 * b;
           const mNorm = mono / 255;
           const sCurve = mNorm < 0.5 ? 2 * mNorm * mNorm : 1 - Math.pow(-2 * mNorm + 2, 2) / 2;
-          const bw = Math.round((mono * 0.65 + sCurve * 255 * 0.35));
+          const bw = Math.round(mono * 0.62 + sCurve * 255 * 0.38);
           r = g = b = Math.min(255, Math.max(0, bw));
         }
 
@@ -1369,6 +1437,30 @@ export class Studio3DEngine {
     }
 
     this.previewCtx.putImageData(this.previewImageData, 0, 0);
+
+    // Real Optical Black Pro-Mist 1/4 Highlight Halation Bloom!
+    if (proMist) {
+      if (!this._bloomCanvas) {
+        this._bloomCanvas = document.createElement("canvas");
+      }
+      const bw = Math.round(w / 2);
+      const bh = Math.round(h / 2);
+      if (this._bloomCanvas.width !== bw || this._bloomCanvas.height !== bh) {
+        this._bloomCanvas.width = bw;
+        this._bloomCanvas.height = bh;
+      }
+      const bCtx = this._bloomCanvas.getContext("2d");
+      bCtx.clearRect(0, 0, bw, bh);
+      bCtx.filter = "blur(9px) brightness(1.05) contrast(1.25)";
+      bCtx.drawImage(this.previewCanvas, 0, 0, bw, bh);
+
+      this.previewCtx.save();
+      this.previewCtx.globalCompositeOperation = "screen";
+      this.previewCtx.globalAlpha = 0.22;
+      this.previewCtx.drawImage(this._bloomCanvas, 0, 0, w, h);
+      this.previewCtx.restore();
+    }
+
     this._drawHistogram(histR, histG, histB, histL);
   }
 
