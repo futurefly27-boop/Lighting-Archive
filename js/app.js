@@ -766,6 +766,12 @@ function loadItemIntoStudio(item) {
   state.selectedLightId = cloned.lights[0]?.id || null;
   state.soloLightId = null;
 
+  activeShelfFilter = state.media;
+  document.querySelectorAll(".shelf-tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.shelf === activeShelfFilter);
+  });
+  renderEquipmentShelf();
+
   switchMode("studio");
   syncAll();
   showToast(`"${item.title}" 세팅을 3D 스튜디오로 불러왔어요!`);

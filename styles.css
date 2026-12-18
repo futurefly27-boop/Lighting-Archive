@@ -121,23 +121,26 @@ body {
 .project-field {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
 }
 
 .project-label {
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 11.5px;
+  white-space: nowrap;
 }
 
 #projectNameInput {
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-main);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
-  padding: 3px 7px;
+  padding: 3px 6px;
   border-radius: var(--radius-sm);
-  width: 165px;
+  width: 135px;
+  min-width: 80px;
 }
 #projectNameInput:hover,
 #projectNameInput:focus {
@@ -235,6 +238,8 @@ body {
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .media-mini-pill.photo {
   background: rgba(59, 130, 246, 0.2);
