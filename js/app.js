@@ -529,6 +529,8 @@ function renderArchiveGrid() {
     if (!q) return true;
     const hay = [
       item.title,
+      item.situation || "",
+      item.reference || "",
       item.notes || "",
       ...(item.tags || []),
       ...(item.lights || []).map((l) => `${l.name} ${l.shaper} ${l.sourceType}`),
@@ -558,13 +560,14 @@ function renderArchiveGrid() {
         <img src="${topviewSrc}" alt="${item.title} 탑뷰 배치도" loading="lazy" />
       </div>
       <div class="archive-card-body">
+        ${item.situation ? `<div class="archive-situation">🎬 추천 상황: ${escapeHtml(item.situation)}</div>` : ""}
         <div class="archive-card-title-row">
           <div class="archive-card-title">${escapeHtml(item.title)}</div>
           <span class="archive-light-count">${item.lights.length} LIGHTS</span>
         </div>
         <div class="card-tags">
           ${(item.tags || []).map((t) => `<span class="tag-pill">${escapeHtml(t)}</span>`).join("")}
-          ${item.builtin ? `<span class="tag-pill">기본 레시피</span>` : `<span class="tag-pill" style="color:var(--accent)">내 저장</span>`}
+          ${item.reference ? `<span class="tag-pill ref-pill">${escapeHtml(item.reference)}</span>` : item.builtin ? `<span class="tag-pill">추천 레시피</span>` : `<span class="tag-pill" style="color:var(--accent)">내 저장</span>`}
         </div>
         <div class="archive-card-exif">
           ${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso} · ${c.kelvin}K
@@ -618,7 +621,13 @@ function openDetailModal(item) {
     })
     .join("");
 
-  els.detailNotes.textContent = item.notes || "작성된 촬영 메모가 없습니다.";
+  els.detailNotes.textContent = [
+    item.situation ? `[추천 상황] ${item.situation}` : "",
+    item.reference ? `[참고 공식] ${item.reference}` : "",
+    item.notes || "작성된 촬영 메모가 없습니다.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   els.btnDetailDelete.style.display = item.builtin ? "none" : "inline-block";
   els.detailModal.hidden = false;
 }

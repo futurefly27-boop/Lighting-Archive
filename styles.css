@@ -1092,15 +1092,20 @@ input[type="range"] {
 .archive-card-media {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  grid-template-rows: 165px;
   gap: 1px;
   background: var(--border);
   height: 165px;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .archive-card-media img {
   width: 100%;
-  height: 100%;
+  height: 165px;
+  max-height: 165px;
   object-fit: cover;
+  object-position: center top;
   background: #0d0e11;
   display: block;
 }
@@ -1123,6 +1128,19 @@ input[type="range"] {
 .archive-card-title {
   font-size: 15px;
   font-weight: 700;
+}
+
+.archive-situation {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: 0.01em;
+}
+
+.tag-pill.ref-pill {
+  color: #b9c8e6;
+  border-color: rgba(122, 162, 232, 0.28);
+  background: rgba(122, 162, 232, 0.09);
 }
 
 .archive-light-count {
