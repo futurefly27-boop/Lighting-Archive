@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lighting-Archive — 3D 촬영 조명 스튜디오 &amp; 아카이브</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- ================= TOP NAVIGATION BAR ================= -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">LIGHTING-ARCHIVE</span>
+        <span class="brand-sub">STUDIO 3D</span>
+      </div>
+      <div class="project-field">
+        <span class="project-label">Project:</span>
+        <input id="projectNameInput" type="text" value="Rembrandt Classic Portrait" aria-label="프로젝트 이름" />
+      </div>
+    </div>
+
+    <nav class="topbar-tabs" aria-label="작업 모드 전환">
+      <button class="mode-tab active" data-mode="studio" type="button">STUDIO</button>
+      <button class="mode-tab" data-mode="archive" type="button">
+        ARCHIVE <span id="archiveCountBadge" class="badge">6</span>
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button id="btnSaveArchive" class="btn btn-accent" type="button">+ 아카이브 저장</button>
+      <button id="btnExportJson" class="btn btn-ghost" type="button" title="전체 아카이브와 현재 세팅을 JSON으로 백업">EXPORT</button>
+      <button id="btnImportJson" class="btn btn-ghost" type="button" title="JSON 파일에서 조명 세팅 불러오기">IMPORT</button>
+      <input id="importJsonFile" type="file" accept=".json" hidden />
+    </div>
+  </header>
+
+  <!-- ================= STUDIO VIEW ================= -->
+  <main id="studioView" class="studio-view">
+    <div class="studio-workspace">
+
+      <!-- LEFT PANEL: SELECTED LIGHT INSPECTOR -->
+      <aside class="inspector-panel">
+        <div class="panel-header">
+          <span id="inspectorHeaderTitle">선택된 조명 없음</span>
+          <span id="inspectorRoleBadge" class="role-badge">KEY</span>
+        </div>
+
+        <div id="inspectorEmpty" class="inspector-empty" hidden>
+          <p>조명을 클릭하거나 하단 장비 바에서 새 조명을 추가해 보세요.</p>
+        </div>
+
+        <div id="inspectorBody" class="inspector-body">
+          <!-- Light Preview & Quick Actions -->
+          <div class="light-hero">
+            <div id="inspectorShaperPreview" class="shaper-thumb" aria-hidden="true"></div>
+            <div class="light-hero-controls">
+              <input id="lightNameInput" class="input-dark" type="text" placeholder="조명 이름" />
+              <select id="lightRoleSelect" class="select-dark" aria-label="조명 역할">
+                <option value="KEY">KEY LIGHT (메인)</option>
+                <option value="FILL">FILL LIGHT (보조)</option>
+                <option value="RIM">RIM / BACK (윤곽)</option>
+                <option value="BG">BACKGROUND (배경)</option>
+                <option value="PRACTICAL">PRACTICAL / ACCENT</option>
+              </select>
+              <div class="quick-btn-row">
+                <button id="btnLightPower" class="icon-btn active" type="button" title="전원 켜기/끄기">⏻ ON</button>
+                <button id="btnLightSolo" class="icon-btn" type="button" title="이 조명만 단독으로 확인 (Solo)">S</button>
+                <button id="btnLightDup" class="icon-btn" type="button" title="조명 복제">복제</button>
+                <button id="btnLightDelete" class="icon-btn danger" type="button" title="조명 삭제">삭제</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Transform Section -->
+          <section class="inspector-section">
+            <div class="section-title">
+              <span>Transform (위치 · 각도)</span>
+              <button id="btnAimSubject" class="mini-link-btn" type="button">피사체 조준</button>
+            </div>
+
+            <div class="control-row">
+              <label for="rangePosX">Position X</label>
+              <input id="rangePosX" type="range" min="-4" max="4" step="0.05" />
+              <span id="valPosX" class="num-val">1.60 m</span>
+            </div>
+            <div class="control-row">
+              <label for="rangePosZ">Position Z</label>
+              <input id="rangePosZ" type="range" min="-2.6" max="4.2" step="0.05" />
+              <span id="valPosZ" class="num-val">1.80 m</span>
+            </div>
+            <div class="control-row">
+              <label for="rangePosY">Height</label>
+              <input id="rangePosY" type="range" min="0.3" max="3.6" step="0.05" />
+              <span id="valPosY" class="num-val">2.15 m</span>
+            </div>
+            <div class="control-row">
+              <label for="rangePitch">Pitch</label>
+              <input id="rangePitch" type="range" min="-75" max="75" step="1" />
+              <span id="valPitch" class="num-val">-24°</span>
+            </div>
+            <div class="control-row">
+              <label for="rangeYaw">Yaw</label>
+              <input id="rangeYaw" type="range" min="-180" max="180" step="1" />
+              <span id="valYaw" class="num-val">-42°</span>
+            </div>
+          </section>
+
+          <!-- Equipment Section -->
+          <section class="inspector-section">
+            <div class="section-title"><span>Equipment (장비 · 쉐이퍼)</span></div>
+
+            <div class="field-group">
+              <label for="selectSourceType">광원 타입</label>
+              <select id="selectSourceType" class="select-dark">
+                <option value="monolight">Monolight (스트로보 500Ws)</option>
+                <option value="continuous">Continuous LED (지속광 COB)</option>
+                <option value="speedlight">Speedlight (스피드라이트)</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="selectShaper">Light Shaper (라이트 쉐이퍼)</label>
+              <select id="selectShaper" class="select-dark">
+                <option value="octabox">Octaform — Ø 90 cm</option>
+                <option value="softbox">Softbox — 60×90 cm</option>
+                <option value="parabolic">Parabolic Dish — Ø 120 cm</option>
+                <option value="reflector">Reflector S — Ø 18 cm</option>
+                <option value="ring">Ring Light — Ø 30 cm</option>
+                <option value="gobo">Gobo / Spot Projector</option>
+                <option value="bare">Bare Bulb (직광)</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="selectDiffuser">Variants (디퓨저 · 그리드)</label>
+              <select id="selectDiffuser" class="select-dark">
+                <option value="double_diffuser">Internal &amp; External Diffuser (부드러운 빛)</option>
+                <option value="grid_30">Honeycomb Grid 30° (빛 집중)</option>
+                <option value="hard">No Diffuser (강한 대비 · 하드)</option>
+              </select>
+            </div>
+
+            <div class="control-row">
+              <label for="rangePower">출력 (Power)</label>
+              <input id="rangePower" type="range" min="10" max="500" step="5" />
+              <span id="valPower" class="num-val">180 Ws</span>
+            </div>
+
+            <div class="control-row">
+              <label for="rangeKelvin">색온도</label>
+              <input id="rangeKelvin" type="range" min="2700" max="8000" step="100" />
+              <span class="kelvin-readout">
+                <span id="kelvinSwatch" class="kelvin-swatch"></span>
+                <span id="valKelvin" class="num-val">5600K</span>
+              </span>
+            </div>
+
+            <div class="field-group">
+              <label for="selectGel">Color Gel (컬러 필터)</label>
+              <select id="selectGel" class="select-dark">
+                <option value="none">None (색온도 그대로)</option>
+                <option value="cto">CTO Warm (따뜻한 텅스텐)</option>
+                <option value="ctb">CTB Cool (차가운 블루)</option>
+                <option value="cyan">Cyan Neon (시안 시네마틱)</option>
+                <option value="magenta">Magenta Neon (마젠타)</option>
+                <option value="amber">Amber Gold (골드 림라이트)</option>
+                <option value="red">Deep Red (레드 무드)</option>
+              </select>
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <!-- CENTER PANEL: 3D STUDIO VIEWPORT -->
+      <section class="stage-panel">
+        <div class="stage-toolbar">
+          <div class="toolbar-group">
+            <span class="toolbar-label">시점</span>
+            <button class="chip-btn active" data-camview="free" type="button">3D 자유</button>
+            <button class="chip-btn" data-camview="front" type="button">정면</button>
+            <button class="chip-btn" data-camview="side" type="button">측면</button>
+            <button class="chip-btn" data-camview="top" type="button">탑뷰</button>
+          </div>
+
+          <div class="toolbar-group">
+            <label class="toolbar-label" for="rangeAmbient">Studiolight</label>
+            <input id="rangeAmbient" type="range" min="0" max="100" value="18" class="mini-range" />
+            <span id="valAmbient" class="num-val">18%</span>
+          </div>
+
+          <div class="toolbar-group">
+            <label class="toolbar-label" for="selectSubject">피사체</label>
+            <select id="selectSubject" class="select-compact">
+              <option value="portrait">인물 모델 (Portrait)</option>
+              <option value="product">제품 세트 (Product)</option>
+              <option value="sphere">라이팅 구체 (Test)</option>
+            </select>
+          </div>
+
+          <div class="toolbar-group">
+            <label class="toolbar-label" for="selectBackdrop">배경지</label>
+            <select id="selectBackdrop" class="select-compact">
+              <option value="charcoal">다크 차콜</option>
+              <option value="gray">뉴트럴 그레이</option>
+              <option value="white">퓨어 화이트</option>
+              <option value="blue">딥 네이비</option>
+              <option value="green">크로마 그린</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="stage-canvas-wrap">
+          <canvas id="studio3dCanvas"></canvas>
+          <div id="studioLoadingBadge" class="stage-loading">3D 스튜디오 불러오는 중...</div>
+          <div class="stage-hint">
+            좌클릭 드래그: 회전 · 스크롤: 줌 · 우클릭: 이동 · 오른쪽 <strong>TOPVIEW</strong>에서 조명 드래그
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANEL: CAMERA PREVIEW + TOPVIEW / SETLIST -->
+      <aside class="right-panel">
+        <!-- Camera EXIF Settings Bar -->
+        <div class="camera-bar">
+          <div class="camera-bar-row">
+            <span class="cam-pill static">Full Frame</span>
+            <select id="camAspect" class="cam-select" title="화면비">
+              <option value="4:3">4:3</option>
+              <option value="3:2">3:2</option>
+              <option value="16:9">16:9</option>
+              <option value="1:1">1:1</option>
+            </select>
+            <select id="camFocal" class="cam-select" title="렌즈 화각">
+              <option value="24">24mm</option>
+              <option value="35">35mm</option>
+              <option value="50">50mm</option>
+              <option value="85" selected>85mm</option>
+              <option value="105">105mm</option>
+              <option value="135">135mm</option>
+            </select>
+            <select id="camShutter" class="cam-select" title="셔터스피드">
+              <option value="30">1/30 s</option>
+              <option value="60">1/60 s</option>
+              <option value="125" selected>1/125 s</option>
+              <option value="250">1/250 s</option>
+              <option value="500">1/500 s</option>
+            </select>
+          </div>
+          <div class="camera-bar-row">
+            <select id="camAperture" class="cam-select" title="조리개 f값">
+              <option value="1.4">f/1.4</option>
+              <option value="2">f/2.0</option>
+              <option value="2.8">f/2.8</option>
+              <option value="4">f/4.0</option>
+              <option value="5.6">f/5.6</option>
+              <option value="8" selected>f/8.0</option>
+              <option value="11">f/11</option>
+              <option value="16">f/16</option>
+            </select>
+            <select id="camIso" class="cam-select" title="ISO 감도">
+              <option value="100" selected>ISO 100</option>
+              <option value="200">ISO 200</option>
+              <option value="400">ISO 400</option>
+              <option value="800">ISO 800</option>
+              <option value="1600">ISO 1600</option>
+            </select>
+            <select id="camKelvin" class="cam-select" title="화이트밸런스 (K)">
+              <option value="3200">3200K</option>
+              <option value="4200">4200K</option>
+              <option value="5200">5200K</option>
+              <option value="5600" selected>5600K</option>
+              <option value="6000">6000K</option>
+              <option value="7000">7000K</option>
+            </select>
+            <select id="camNd" class="cam-select" title="ND 필터">
+              <option value="0" selected>ND 0</option>
+              <option value="2">ND 2</option>
+              <option value="4">ND 4</option>
+              <option value="8">ND 8</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Live Camera Preview + Histogram -->
+        <div class="preview-wrap">
+          <div id="previewFrame" class="preview-frame">
+            <canvas id="cameraPreviewCanvas" width="380" height="285"></canvas>
+            <div id="afGuideOverlay" class="af-overlay">
+              <span class="af-box"></span>
+            </div>
+            <canvas id="histogramCanvas" width="360" height="58" title="실시간 RGB 히스토그램"></canvas>
+          </div>
+          <div class="preview-tools">
+            <span id="exposureReadout" class="exposure-readout">EV 0.0</span>
+            <div class="preview-tool-btns">
+              <button id="btnToggleGrid" class="mini-toggle active" type="button" title="AF·구도 가이드">AF</button>
+              <button id="btnToggleHist" class="mini-toggle active" type="button" title="히스토그램 표시">HIST</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom-Right Tabs: TOPVIEW / SETLIST -->
+        <div class="subtab-panel">
+          <div class="subtab-header">
+            <button class="sub-tab active" data-subtab="topview" type="button">TOPVIEW</button>
+            <button class="sub-tab" data-subtab="setlist" type="button">SETLIST</button>
+          </div>
+
+          <div id="topviewTab" class="subtab-content active">
+            <div class="topview-canvas-wrap">
+              <canvas id="topviewCanvas" width="380" height="270"></canvas>
+            </div>
+            <div class="topview-caption">
+              <span>🟡 노란색: 선택된 조명</span>
+              <span>🔴 빨간색: 카메라 (드래그 이동)</span>
+            </div>
+          </div>
+
+          <div id="setlistTab" class="subtab-content">
+            <div class="setlist-list">
+              <div class="setlist-static-row">
+                <span>📷 Camera</span>
+                <span id="setlistCamSummary" class="muted">85mm · f/8.0 · ISO 100</span>
+              </div>
+              <div class="setlist-static-row">
+                <span>🎨 Background</span>
+                <span id="setlistBgSummary" class="muted">다크 차콜</span>
+              </div>
+              <div class="setlist-static-row">
+                <span>🧍 Subject</span>
+                <span id="setlistSubjSummary" class="muted">인물 모델</span>
+              </div>
+              <div id="setlistLights" class="setlist-lights"></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- BOTTOM EQUIPMENT SHELF -->
+    <footer class="equipment-shelf">
+      <div class="shelf-tabs">
+        <button class="shelf-tab active" data-shelf="all" type="button">ALL LIGHTS</button>
+        <button class="shelf-tab" data-shelf="monolight" type="button">MONOLIGHT</button>
+        <button class="shelf-tab" data-shelf="continuous" type="button">CONTINUOUS LED</button>
+        <button class="shelf-tab" data-shelf="speedlight" type="button">SPEEDLIGHT</button>
+        <span class="shelf-tip">클릭하면 스튜디오에 조명이 바로 추가됩니다</span>
+      </div>
+      <div id="equipmentCards" class="equipment-cards"></div>
+    </footer>
+  </main>
+
+  <!-- ================= ARCHIVE VIEW ================= -->
+  <section id="archiveView" class="archive-view" hidden>
+    <div class="archive-header">
+      <div>
+        <h1>촬영 조명 아카이브</h1>
+        <p class="archive-subtitle">
+          실제 촬영 결과물, 2D 탑뷰 조명 배치도, 카메라·조명 세팅값을 한눈에 비교하고 클릭 한 번으로 3D 스튜디오에 불러오세요.
+        </p>
+      </div>
+      <button id="btnArchiveSaveInline" class="btn btn-accent" type="button">+ 현재 스튜디오 세팅 저장</button>
+    </div>
+
+    <div class="archive-toolbar">
+      <input id="archiveSearch" class="search-input" type="search" placeholder="조명 세팅, 장비(옥타박스, LED), 메모 검색..." />
+      <div id="archiveFilters" class="filter-chips">
+        <button class="filter-chip active" data-tag="all" type="button">전체</button>
+        <button class="filter-chip" data-tag="인물" type="button">인물</button>
+        <button class="filter-chip" data-tag="인터뷰/유튜브" type="button">인터뷰/유튜브</button>
+        <button class="filter-chip" data-tag="제품" type="button">제품</button>
+        <button class="filter-chip" data-tag="시네마틱" type="button">시네마틱</button>
+        <button class="filter-chip" data-tag="로우키" type="button">로우키</button>
+        <button class="filter-chip" data-tag="하이키" type="button">하이키</button>
+      </div>
+    </div>
+
+    <div id="archiveGrid" class="archive-grid"></div>
+  </section>
+
+  <!-- ================= SAVE TO ARCHIVE MODAL ================= -->
+  <div id="saveArchiveModal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>현재 조명 세팅을 아카이브에 저장</h2>
+        <button class="modal-close" data-close-modal="saveArchiveModal" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="compare-preview-pair">
+          <div class="compare-box">
+            <span class="compare-label">촬영 결과물 프리뷰</span>
+            <img id="savePreviewImg" alt="현재 카메라 프리뷰" />
+          </div>
+          <div class="compare-box">
+            <span class="compare-label">2D 탑뷰 조명 배치도</span>
+            <img id="saveTopviewImg" alt="현재 탑뷰 배치도" />
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field-group">
+            <label for="saveTitleInput">세팅 이름 *</label>
+            <input id="saveTitleInput" class="input-dark" type="text" placeholder="예: 렘브란트 1등 포트레이트" />
+          </div>
+
+          <div class="field-group">
+            <label>장르 · 무드 태그</label>
+            <div id="saveTagCheckboxes" class="tag-checkboxes">
+              <label><input type="checkbox" value="인물" checked /> 인물</label>
+              <label><input type="checkbox" value="인터뷰/유튜브" /> 인터뷰/유튜브</label>
+              <label><input type="checkbox" value="제품" /> 제품</label>
+              <label><input type="checkbox" value="시네마틱" /> 시네마틱</label>
+              <label><input type="checkbox" value="로우키" /> 로우키</label>
+              <label><input type="checkbox" value="하이키" /> 하이키</label>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="saveNotesInput">촬영 메모 · 팁</label>
+            <textarea id="saveNotesInput" class="textarea-dark" rows="3" placeholder="키라이트 높이, 그림자 포인트, 현장 팁 등을 적어두세요."></textarea>
+          </div>
+
+          <div class="field-group">
+            <label for="saveCustomPhotoInput">실제 촬영 사진 / 레퍼런스 이미지 첨부 (선택)</label>
+            <input id="saveCustomPhotoInput" class="input-file" type="file" accept="image/*" />
+            <small class="help-text">첨부하지 않으면 3D 스튜디오 카메라 프리뷰가 자동 저장됩니다.</small>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="saveArchiveModal" type="button">취소</button>
+        <button id="btnConfirmSaveArchive" class="btn btn-accent" type="button">아카이브에 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= ARCHIVE DETAIL COMPARISON MODAL ================= -->
+  <div id="detailModal" class="modal-backdrop" hidden>
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="detailTitle">조명 세팅 상세</h2>
+          <div id="detailTags" class="card-tags"></div>
+        </div>
+        <button class="modal-close" data-close-modal="detailModal" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="compare-preview-pair large">
+          <div class="compare-box">
+            <span class="compare-label">최종 결과물 / 레퍼런스 컷</span>
+            <img id="detailResultImg" alt="촬영 결과물" />
+          </div>
+          <div class="compare-box">
+            <span class="compare-label">2D 탑뷰 조명 배치도</span>
+            <img id="detailTopviewImg" alt="2D 탑뷰 조명 배치도" />
+          </div>
+        </div>
+
+        <div id="detailExifStrip" class="exif-strip"></div>
+
+        <div class="detail-columns">
+          <div>
+            <h3 class="detail-subhead">사용 조명 &amp; 장비 셋리스트</h3>
+            <div id="detailLightsTable" class="detail-lights-list"></div>
+          </div>
+          <div>
+            <h3 class="detail-subhead">촬영 메모 &amp; 포인트</h3>
+            <p id="detailNotes" class="detail-notes"></p>
+            <div class="attach-photo-box">
+              <label for="detailAttachPhotoInput" class="btn btn-ghost btn-sm">📷 실제 촬영 사진 첨부/교체</label>
+              <input id="detailAttachPhotoInput" type="file" accept="image/*" hidden />
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnDetailDelete" class="btn btn-danger-ghost" type="button">삭제</button>
+        <div class="modal-footer-right">
+          <button class="btn btn-ghost" data-close-modal="detailModal" type="button">닫기</button>
+          <button id="btnDetailOpenStudio" class="btn btn-accent" type="button">3D 스튜디오에서 열기 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
