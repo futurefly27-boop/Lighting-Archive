@@ -1344,14 +1344,13 @@ export class Studio3DEngine {
     const histB = new Uint32Array(64);
     const histL = new Uint32Array(64);
 
-    // True ACES Filmic Tone Mapping + Film LUT Color Science + Subtle Black Lift + ISO Grain + Pro-Mist Halation!
+    // Neutral, physically honest ACES Tone Mapping (accurate Kelvin/Gel color with zero LUT bias!)
     const normScale = this.useFloatRT ? 1.0 : 1 / 255;
-    const baseExp = 1.04 * gain;
-    const filmLook = cam.filmLook || "portra";
-    const proMist = cam.proMist !== false; // default ON for natural photographic highlight bloom!
+    const baseExp = 1.06 * gain;
+    const proMist = Boolean(cam.proMist);
 
-    // Realistic ISO-linked 35mm sensor micro-grain (kills plastic CG gradients!)
-    const isoNoise = 2.2 + Math.log2(Math.max(100, cam.iso || 100) / 100) * 2.4;
+    // Subtle ISO-linked sensor noise
+    const isoNoise = Math.max(0, Math.log2(Math.max(100, cam.iso || 100) / 100) * 2.2);
 
     const acesToSrgb01 = (v) => {
       if (v <= 0) return 0;
@@ -1362,7 +1361,6 @@ export class Studio3DEngine {
         : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
     };
 
-    // Deterministic fast hash for clean photographic micro-grain (no flickering!)
     let seed = 1337;
     const randNoise = () => {
       seed = (seed * 1664525 + 1013904223) | 0;
@@ -1377,38 +1375,17 @@ export class Studio3DEngine {
         const si = srcRow + x * 4;
         const di = dstRow + x * 4;
         const xn = (x / w - 0.5) * 1.4;
-        // Subtle natural full-frame lens vignette
-        const vig = Math.max(0.72, 1 - (xn * xn + yn * yn) * 0.16);
+        const vig = Math.max(0.76, 1 - (xn * xn + yn * yn) * 0.14);
 
-        let lr = this.pixelBuffer[si] * normScale * baseExp * wbR * vig;
-        let lg = this.pixelBuffer[si + 1] * normScale * baseExp * wbG * vig;
-        let lb = this.pixelBuffer[si + 2] * normScale * baseExp * wbB * vig;
+        const lr = this.pixelBuffer[si] * normScale * baseExp * wbR * vig;
+        const lg = this.pixelBuffer[si + 1] * normScale * baseExp * wbG * vig;
+        const lb = this.pixelBuffer[si + 2] * normScale * baseExp * wbB * vig;
 
-        // Film Color Science LUTs (eliminates sterile CG neutral look!)
-        if (filmLook === "portra") {
-          // Kodak Portra 400 inspired: warm golden skin midtones, creamy shadows
-          lr *= 1.045;
-          lg *= 1.005;
-          lb *= 0.945;
-        } else if (filmLook === "arri") {
-          // ARRI Alexa Cinema: rich skin, slightly cool crisp shadows
-          lr *= 1.02;
-          lg *= 1.01;
-          lb *= 1.03;
-        }
+        const r01 = acesToSrgb01(lr);
+        const g01 = acesToSrgb01(lg);
+        const b01 = acesToSrgb01(lb);
 
-        let r01 = acesToSrgb01(lr);
-        let g01 = acesToSrgb01(lg);
-        let b01 = acesToSrgb01(lb);
-
-        // Gentle photographic black-point toe lift (real sensors never clip to flat #000000!)
-        const toe = filmLook === "arri" ? 0.024 : 0.018;
-        r01 = toe + r01 * (1 - toe * 1.15);
-        g01 = toe + g01 * (1 - toe * 1.15);
-        b01 = (filmLook === "arri" ? toe * 1.25 : toe) + b01 * (1 - toe * 1.15);
-
-        // Subtle organic 35mm sensor grain
-        const grain = randNoise() * isoNoise;
+        const grain = isoNoise > 0 ? randNoise() * isoNoise : 0;
         let r = Math.min(255, Math.max(0, Math.round(r01 * 255 + grain)));
         let g = Math.min(255, Math.max(0, Math.round(g01 * 255 + grain)));
         let b = Math.min(255, Math.max(0, Math.round(b01 * 255 + grain)));

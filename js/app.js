@@ -45,8 +45,7 @@ const state = {
     angle: "eye",
     roll: 0,
     monochrome: false,
-    filmLook: "portra",
-    proMist: true,
+    proMist: false,
     ...initialPreset.camera,
   },
   lights: initialPreset.lights,
@@ -132,7 +131,6 @@ const els = {
   camKelvin: $("camKelvin"),
   camNd: $("camNd"),
   camAngle: $("camAngle"),
-  camFilmLook: $("camFilmLook"),
   afGuideOverlay: $("afGuideOverlay"),
   histogramCanvas: $("histogramCanvas"),
   exposureReadout: $("exposureReadout"),
@@ -464,7 +462,7 @@ function renderStageToolbar() {
     btn.classList.toggle("active", btn.dataset.shot === (state.shotSize || "waist"));
   });
   els.btnToggleBw.classList.toggle("active", Boolean(state.camera.monochrome));
-  els.btnToggleMist.classList.toggle("active", state.camera.proMist !== false);
+  els.btnToggleMist.classList.toggle("active", Boolean(state.camera.proMist));
   els.btnToggleHaze.classList.toggle("active", Boolean(state.haze));
 }
 
@@ -479,7 +477,6 @@ function renderCameraControls() {
   els.camKelvin.value = String(c.kelvin);
   els.camNd.value = String(c.nd);
   els.camAngle.value = c.angle || "eye";
-  els.camFilmLook.value = c.filmLook || "portra";
 
   const { evDelta } = studio.computeExposureGain(c);
   const sign = evDelta >= 0 ? "+" : "";
@@ -833,8 +830,7 @@ function loadItemIntoStudio(item) {
     angle: "eye",
     roll: 0,
     monochrome: false,
-    filmLook: state.camera.filmLook || "portra",
-    proMist: state.camera.proMist !== false,
+    proMist: Boolean(state.camera.proMist),
     ...cloned.camera,
   };
   state.lights = cloned.lights;
@@ -1317,14 +1313,10 @@ function bindEvents() {
     showToast(`카메라 앵글 변경: ${CAMERA_ANGLES[angle]?.label || angle}`);
   });
 
-  els.camFilmLook.addEventListener("change", (e) => {
-    state.camera.filmLook = e.target.value;
-    syncAll();
-  });
   els.btnToggleMist.addEventListener("click", () => {
-    state.camera.proMist = state.camera.proMist === false ? true : false;
+    state.camera.proMist = !state.camera.proMist;
     syncAll();
-    showToast(state.camera.proMist ? "Black Pro-Mist 1/4 블룸 켜짐" : "Pro-Mist 블룸 꺼짐");
+    showToast(state.camera.proMist ? "Black Pro-Mist 1/4 필터 켜짐" : "Pro-Mist 필터 꺼짐");
   });
   els.btnToggleBw.addEventListener("click", () => {
     state.camera.monochrome = !state.camera.monochrome;
