@@ -205,10 +205,19 @@ export function drawTopviewDiagram(ctx, width, height, state, options = {}) {
   ctx.fillRect(-4, -10, 8, 5);
   ctx.restore();
 
+  const angleMap = {
+    eye: "EYE",
+    side_r: "3/4 R",
+    side_l: "3/4 L",
+    high: "HIGH",
+    low: "LOW",
+    dutch: "DUTCH",
+  };
+  const angleBadge = angleMap[state.camera?.angle || "eye"] || "EYE";
   ctx.fillStyle = "#ff8f8f";
-  ctx.font = "bold 9.5px monospace";
+  ctx.font = "bold 9px monospace";
   ctx.textAlign = "center";
-  ctx.fillText(`CAM ${focal}mm`, cp.x, cp.y + 18);
+  ctx.fillText(`CAM ${focal}mm · ${angleBadge}`, cp.x, cp.y + 18);
 
   // 6. Selected Light Live Distance & Angle Telemetry Line
   const selectedLight = interactive

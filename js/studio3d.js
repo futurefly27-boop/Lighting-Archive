@@ -1063,48 +1063,71 @@ export class Studio3DEngine {
     // Real photographic room fill (Studiolight slider)
     this.ambientLight.intensity = 0.04 + (state.ambient / 100) * 0.95;
 
-    // Real 3D Studio Camera Framing driven by Shot Size (bust / waist / full) + Focal Length!
+    // Real 3D Studio Camera Framing driven by Shot Size (bust / waist / full) + Camera Angle + Focal Length!
     const cam = state.camera;
     const shotSize = state.shotSize || "waist";
+    const angleMode = cam.angle || "eye";
     const camPos = cam.pos || { x: 0, y: 1.48, z: 2.6 };
 
     let targetY = 1.44;
-    let camY = 1.48;
+    let baseCamY = 1.48;
     let effectiveZ = camPos.z;
+    let effectiveX = camPos.x;
     let focalEffective = cam.focal || 85;
 
     if (state.subject === "product") {
-      targetY = 1.15;
-      camY = 1.24;
+      targetY = 1.12;
+      baseCamY = 1.24;
     } else if (state.subject === "sphere") {
       targetY = 1.24;
-      camY = 1.28;
+      baseCamY = 1.28;
     } else if (state.subject === "portrait_head") {
       targetY = 1.48;
-      camY = 1.5;
+      baseCamY = 1.5;
       effectiveZ = shotSize === "bust" ? Math.min(camPos.z, 1.85) : Math.max(1.9, camPos.z * 0.82);
     } else {
-      // Full-body 3D character (Michelle / custom GLB, height 1.68m, head ~1.52m)
+      // Full-body 3D character (height 1.68m, head ~1.52m)
       if (shotSize === "bust") {
         targetY = 1.46;
-        camY = 1.5;
-        effectiveZ = Math.max(1.25, Math.min(2.1, camPos.z * 0.62));
+        baseCamY = 1.5;
+        effectiveZ = Math.max(1.25, Math.min(2.15, camPos.z * 0.65));
         focalEffective = Math.max(focalEffective, 75);
       } else if (shotSize === "full") {
         targetY = 0.88;
-        camY = 1.12;
-        effectiveZ = Math.max(2.95, camPos.z * 1.12);
+        baseCamY = 1.12;
+        effectiveZ = Math.max(2.9, camPos.z * 1.08);
         focalEffective = Math.min(focalEffective, 50);
       } else {
-        // waist
         targetY = 1.28;
-        camY = 1.38;
+        baseCamY = 1.38;
         effectiveZ = Math.max(1.8, Math.min(2.75, camPos.z * 0.85));
       }
     }
 
-    this.studioCamera.position.set(camPos.x, camY, effectiveZ);
+    // Apply true 3D Camera Angle offsets (High / Low / Side 3/4 / Dutch Tilt)!
+    let camY = baseCamY;
+    let rollDeg = cam.roll || 0;
+    if (angleMode === "high") {
+      camY = baseCamY + (state.subject === "product" ? 0.62 : shotSize === "full" ? 0.85 : 0.48);
+    } else if (angleMode === "low") {
+      camY = Math.max(0.42, baseCamY - (shotSize === "full" ? 0.56 : 0.42));
+    } else if (angleMode === "side_r" && Math.abs(effectiveX) < 0.35) {
+      effectiveX = effectiveZ * 0.52;
+      effectiveZ = effectiveZ * 0.86;
+    } else if (angleMode === "side_l" && Math.abs(effectiveX) < 0.35) {
+      effectiveX = -effectiveZ * 0.52;
+      effectiveZ = effectiveZ * 0.86;
+    } else if (angleMode === "dutch") {
+      camY = Math.max(0.55, baseCamY - 0.22);
+      if (!rollDeg) rollDeg = -8;
+    }
+
+    this.studioCamera.position.set(effectiveX, camY, effectiveZ);
+    this.studioCamera.up.set(0, 1, 0);
     this.studioCamera.lookAt(0, targetY, 0);
+    if (rollDeg) {
+      this.studioCamera.rotateZ((rollDeg * Math.PI) / 180);
+    }
 
     const [aw, ah] = (cam.aspect || "4:3").split(":").map(Number);
     const aspect = aw / ah;
@@ -1114,12 +1137,16 @@ export class Studio3DEngine {
     this.studioCamera.aspect = aspect;
     this.studioCamera.updateProjectionMatrix();
 
-    // Update visible red 3D Studio Camera mesh
+    // Update visible red 3D Studio Camera mesh to match real height, angle & tilt!
     this.cameraRig.position.copy(this.studioCamera.position);
+    this.cameraRig.up.set(0, 1, 0);
     this.cameraRig.lookAt(0, targetY, 0);
     this.cameraRig.rotateY(Math.PI);
-    this.cameraStand.position.set(camPos.x, 0, effectiveZ);
-    this.cameraStand.scale.y = Math.max(0.4, (camY - 0.08) / 1.45);
+    if (rollDeg) {
+      this.cameraRig.rotateZ((-rollDeg * Math.PI) / 180);
+    }
+    this.cameraStand.position.set(effectiveX, 0, effectiveZ);
+    this.cameraStand.scale.y = Math.max(0.28, (camY - 0.08) / 1.45);
 
     // Sync Lights
     const activeIds = new Set(state.lights.map((l) => l.id));

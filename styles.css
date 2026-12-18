@@ -871,6 +871,7 @@ input[type="range"] {
   padding: 2px 8px;
   border-radius: 3px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .shot-btn:hover {
   color: var(--text-main);
@@ -884,6 +885,7 @@ input[type="range"] {
 .preview-tool-btns {
   display: flex;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .mini-toggle {
@@ -896,6 +898,7 @@ input[type="range"] {
   padding: 3px 7px;
   border-radius: 4px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .mini-toggle.active {
   color: var(--accent);
@@ -904,13 +907,21 @@ input[type="range"] {
 }
 
 .exposure-row {
-  margin-top: 5px;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .exposure-readout {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--text-muted);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Subtabs: TOPVIEW / SETLIST */

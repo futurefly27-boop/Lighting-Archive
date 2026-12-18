@@ -6,6 +6,7 @@ import {
   BACKDROP_COLORS,
   BACKDROP_STYLES,
   BUILTIN_PRESETS,
+  CAMERA_ANGLES,
   DIFFUSER_SPECS,
   EQUIPMENT_CATALOG,
   LIGHT_MODELS,
@@ -30,16 +31,16 @@ function deepClone(obj) {
 }
 
 // ================= APPLICATION STATE =================
-const initialPreset = deepClone(BUILTIN_PRESETS[0]); // 딩고 킬링보이스!
+const initialPreset = deepClone(BUILTIN_PRESETS[0]);
 const state = {
   title: initialPreset.title,
-  media: initialPreset.media || "video",
-  shotSize: initialPreset.shotSize || "waist",
+  media: initialPreset.media || "photo",
+  shotSize: initialPreset.shotSize || "bust",
   subject: initialPreset.subject,
   backdrop: initialPreset.backdrop,
-  backdropStyle: initialPreset.backdropStyle || "curtain",
+  backdropStyle: initialPreset.backdropStyle || "matte",
   ambient: initialPreset.ambient,
-  camera: { monochrome: false, ...initialPreset.camera },
+  camera: { angle: "eye", roll: 0, monochrome: false, ...initialPreset.camera },
   lights: initialPreset.lights,
   selectedLightId: initialPreset.lights[0]?.id || null,
   soloLightId: null,
@@ -121,6 +122,7 @@ const els = {
   camIso: $("camIso"),
   camKelvin: $("camKelvin"),
   camNd: $("camNd"),
+  camAngle: $("camAngle"),
   afGuideOverlay: $("afGuideOverlay"),
   histogramCanvas: $("histogramCanvas"),
   exposureReadout: $("exposureReadout"),
@@ -463,16 +465,18 @@ function renderCameraControls() {
   els.camIso.value = String(c.iso);
   els.camKelvin.value = String(c.kelvin);
   els.camNd.value = String(c.nd);
+  els.camAngle.value = c.angle || "eye";
 
   const { evDelta } = studio.computeExposureGain(c);
   const sign = evDelta >= 0 ? "+" : "";
+  const angleShort = CAMERA_ANGLES[c.angle || "eye"]?.short || "아이레벨";
   const modeNote =
     state.media === "video"
       ? `VIDEO ${c.fps || 30}fps`
       : c.shutter > 250
       ? "PHOTO HSS"
       : "PHOTO SYNC";
-  els.exposureReadout.textContent = `${modeNote} · EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}${c.monochrome ? " · B&W" : ""}`;
+  els.exposureReadout.textContent = `${modeNote} · ${angleShort} · EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}${c.monochrome ? " · B&W" : ""}`;
 }
 
 function renderSetlist() {
@@ -668,8 +672,8 @@ function buildCardElement(item) {
       <div class="card-tags">
         ${item.contrastRatio ? `<span class="tag-pill ratio-pill">대비 ${escapeHtml(item.contrastRatio)}</span>` : ""}
         ${item.shotSize ? `<span class="tag-pill">${SHOT_SIZES[item.shotSize]?.short || item.shotSize}</span>` : ""}
+        ${c.angle && c.angle !== "eye" ? `<span class="tag-pill ref-pill">${CAMERA_ANGLES[c.angle]?.short || c.angle}</span>` : ""}
         ${item.backdrop ? `<span class="tag-pill">${BACKDROP_COLORS[item.backdrop]?.label || item.backdrop}</span>` : ""}
-        ${item.reference ? `<span class="tag-pill ref-pill">${escapeHtml(item.reference)}</span>` : ""}
       </div>
       <div class="archive-card-exif">
         ${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso} · ${c.kelvin}K${c.monochrome ? " · B&W" : ""}
@@ -763,6 +767,7 @@ function openDetailModal(item) {
 
   const c = item.camera;
   els.detailExifStrip.innerHTML = `
+    <span class="exif-chip">앵글 <strong>${CAMERA_ANGLES[c.angle || "eye"]?.short || "아이레벨"}</strong></span>
     <span class="exif-chip">비율 <strong>${c.aspect}</strong></span>
     <span class="exif-chip">화각 <strong>${c.focal}mm</strong></span>
     <span class="exif-chip">조리개 <strong>f/${c.aperture}</strong></span>
@@ -817,7 +822,7 @@ function loadItemIntoStudio(item) {
   state.backdrop = cloned.backdrop || "charcoal";
   state.backdropStyle = cloned.backdropStyle || "matte";
   state.ambient = cloned.ambient ?? 15;
-  state.camera = { monochrome: false, ...cloned.camera };
+  state.camera = { angle: "eye", roll: 0, monochrome: false, ...cloned.camera };
   state.lights = cloned.lights;
   state.selectedLightId = cloned.lights[0]?.id || null;
   state.soloLightId = null;
@@ -1276,6 +1281,21 @@ function bindEvents() {
   els.camNd.addEventListener("change", (e) => {
     state.camera.nd = Number(e.target.value);
     syncAll();
+  });
+  els.camAngle.addEventListener("change", (e) => {
+    const angle = e.target.value;
+    state.camera.angle = angle;
+    state.camera.roll = angle === "dutch" ? -8 : 0;
+    const z = Math.max(1.8, state.camera.pos?.z || 2.5);
+    if (angle === "side_r") {
+      state.camera.pos.x = Number((z * 0.48).toFixed(2));
+    } else if (angle === "side_l") {
+      state.camera.pos.x = Number((-z * 0.48).toFixed(2));
+    } else {
+      state.camera.pos.x = 0;
+    }
+    syncAll();
+    showToast(`카메라 앵글 변경: ${CAMERA_ANGLES[angle]?.label || angle}`);
   });
 
   els.btnToggleBw.addEventListener("click", () => {

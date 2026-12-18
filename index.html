@@ -33,7 +33,7 @@
       </button>
       <button class="mode-tab" data-mode="recipes" type="button">
         <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        레시피 도감 <span id="recipeCountBadge" class="badge">22</span>
+        레시피 도감 <span id="recipeCountBadge" class="badge">30</span>
       </button>
       <button class="mode-tab" data-mode="archive" type="button">
         <svg class="ic" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
@@ -361,6 +361,14 @@
             </div>
           </div>
           <div class="exposure-row">
+            <select id="camAngle" class="select-compact" title="카메라 촬영 앵글·구도">
+              <option value="eye">정면 아이레벨</option>
+              <option value="side_r">우측 3/4 앵글</option>
+              <option value="side_l">좌측 3/4 앵글</option>
+              <option value="high">하이 앵글 (부감)</option>
+              <option value="low">로우 앵글 (앙각)</option>
+              <option value="dutch">더치 틸트</option>
+            </select>
             <span id="exposureReadout" class="exposure-readout">EV 0.0</span>
           </div>
         </div>
@@ -437,8 +445,9 @@
         </p>
       </div>
       <div class="collection-tabs" id="collectionTabs">
-        <button class="coll-tab active" data-collection="all" type="button">전체 22</button>
-        <button class="coll-tab" data-collection="korean_hit" type="button">인기 콘텐츠 시그니처 8</button>
+        <button class="coll-tab active" data-collection="all" type="button">전체 30</button>
+        <button class="coll-tab" data-collection="korean_hit" type="button">인기 콘텐츠 · 영상</button>
+        <button class="coll-tab" data-collection="photo_pro" type="button">프로 사진 화보 · 상업 8</button>
         <button class="coll-tab" data-collection="interview" type="button">인터뷰 · 유튜브</button>
         <button class="coll-tab" data-collection="portrait" type="button">인물 · 프로필 · 룩북</button>
         <button class="coll-tab" data-collection="cinema_prod" type="button">시네마 · MV · 제품</button>
