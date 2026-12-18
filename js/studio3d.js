@@ -757,7 +757,7 @@ export class Studio3DEngine {
 
     const [aw, ah] = (cam.aspect || "4:3").split(":").map(Number);
     const aspect = aw / ah;
-    const sensorH = aspect >= 1.6 ? 20.25 : 24;
+    const sensorH = aspect >= 2.0 ? 15.1 : aspect >= 1.6 ? 20.25 : aspect < 0.8 ? 36 : 24;
     const vFov = (2 * Math.atan(sensorH / (2 * (cam.focal || 85))) * 180) / Math.PI;
     this.studioCamera.fov = vFov;
     this.studioCamera.aspect = aspect;
@@ -887,7 +887,11 @@ export class Studio3DEngine {
     let h = Math.round(w / targetAspect);
     if (h > 315) {
       h = 315;
-      w = Math.round(h * targetAspect);
+      w = Math.max(140, Math.round(h * targetAspect));
+    }
+    if (h < 150) {
+      h = 150;
+      w = Math.min(420, Math.round(h * targetAspect));
     }
 
     if (w !== this.rtWidth || h !== this.rtHeight) {

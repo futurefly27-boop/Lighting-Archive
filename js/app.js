@@ -5,7 +5,9 @@
 import {
   BACKDROP_COLORS,
   BUILTIN_PRESETS,
+  DIFFUSER_SPECS,
   EQUIPMENT_CATALOG,
+  LIGHT_MODELS,
   SHAPER_SPECS,
   SUBJECT_LABELS,
   computeAimAngles,
@@ -32,6 +34,7 @@ function deepClone(obj) {
 const initialPreset = deepClone(BUILTIN_PRESETS[0]);
 const state = {
   title: initialPreset.title,
+  media: initialPreset.media || "video",
   subject: initialPreset.subject,
   backdrop: initialPreset.backdrop,
   ambient: initialPreset.ambient,
@@ -86,7 +89,8 @@ const els = {
   rangeYaw: $("rangeYaw"),
   valYaw: $("valYaw"),
 
-  selectSourceType: $("selectSourceType"),
+  selectLightModel: $("selectLightModel"),
+  lightMediaTag: $("lightMediaTag"),
   selectShaper: $("selectShaper"),
   selectDiffuser: $("selectDiffuser"),
   rangePower: $("rangePower"),
@@ -94,7 +98,9 @@ const els = {
   rangeKelvin: $("rangeKelvin"),
   valKelvin: $("valKelvin"),
   kelvinSwatch: $("kelvinSwatch"),
+  kelvinLockHint: $("kelvinLockHint"),
   selectGel: $("selectGel"),
+  equipSpecNotes: $("equipSpecNotes"),
 
   // Stage toolbar
   rangeAmbient: $("rangeAmbient"),
@@ -104,6 +110,7 @@ const els = {
   studioLoadingBadge: $("studioLoadingBadge"),
 
   // Camera controls
+  camFps: $("camFps"),
   camAspect: $("camAspect"),
   camFocal: $("camFocal"),
   camShutter: $("camShutter"),
@@ -291,6 +298,34 @@ function syncAll() {
   els.archiveCountBadge.textContent = String(getAllArchiveItems().length);
 }
 
+function populateLightModelDropdown() {
+  const videoGroup = document.createElement("optgroup");
+  videoGroup.label = "🎬 영상용 지속광 (Continuous LED)";
+  const photoGroup = document.createElement("optgroup");
+  photoGroup.label = "📷 사진용 스트로보 (Strobe / Flash)";
+
+  for (const m of Object.values(LIGHT_MODELS)) {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = `${m.brand} ${m.model} (${m.maxPower}${m.unit})`;
+    if (m.media === "video") videoGroup.appendChild(opt);
+    else photoGroup.appendChild(opt);
+  }
+
+  els.selectLightModel.innerHTML = "";
+  els.selectLightModel.append(videoGroup, photoGroup);
+}
+
+function getModelForLight(light) {
+  if (light.modelId && LIGHT_MODELS[light.modelId]) {
+    return LIGHT_MODELS[light.modelId];
+  }
+  // Fallback for legacy saved lights without modelId
+  return light.sourceType === "continuous"
+    ? LIGHT_MODELS.aputure_200xs
+    : LIGHT_MODELS.profoto_d2;
+}
+
 function renderInspector() {
   const light = getSelectedLight();
   if (!light) {
@@ -304,10 +339,16 @@ function renderInspector() {
   els.inspectorEmpty.hidden = true;
   els.inspectorBody.hidden = false;
 
+  const model = getModelForLight(light);
   const shaperSpec = SHAPER_SPECS[light.shaper] || SHAPER_SPECS.octabox;
-  els.inspectorHeaderTitle.textContent = shaperSpec.label;
+  const diffSpec = DIFFUSER_SPECS[light.diffuser] || DIFFUSER_SPECS.double_diffuser;
+
+  els.inspectorHeaderTitle.textContent = `${model.brand} ${model.model}`;
   els.inspectorRoleBadge.textContent = light.role;
   els.inspectorShaperPreview.textContent = shaperSpec.icon;
+
+  els.lightMediaTag.className = `media-mini-pill ${model.media}`;
+  els.lightMediaTag.textContent = model.media === "video" ? "🎬 영상 LED" : "📷 사진 스트로보";
 
   els.lightNameInput.value = light.name;
   els.lightRoleSelect.value = light.role;
@@ -327,19 +368,70 @@ function renderInspector() {
   els.rangeYaw.value = light.yaw;
   els.valYaw.textContent = `${light.yaw}°`;
 
-  els.selectSourceType.value = light.sourceType;
+  els.selectLightModel.value = model.id;
   els.selectShaper.value = light.shaper;
   els.selectDiffuser.value = light.diffuser;
-  els.rangePower.value = light.power;
-  els.valPower.textContent =
-    light.sourceType === "continuous"
-      ? `${Math.round((light.power / 500) * 100)}%`
-      : `${light.power} Ws`;
 
-  els.rangeKelvin.value = light.kelvin;
-  els.valKelvin.textContent = `${light.kelvin}K`;
-  els.kelvinSwatch.style.background = kelvinToRGB(light.kelvin).hex;
+  els.rangePower.max = String(Math.max(500, model.maxPower));
+  els.rangePower.value = light.power;
+  if (model.media === "video") {
+    const pct = Math.min(100, Math.round((light.power / Math.max(100, model.maxPower)) * 100));
+    els.valPower.textContent = `${pct}% (${light.power}W)`;
+  } else {
+    els.valPower.textContent = `${light.power} Ws`;
+  }
+
+  // Model-specific Kelvin range / fixed Daylight lock
+  const isFixedDaylight = model.colorMode === "daylight";
+  els.rangeKelvin.min = String(Math.min(2700, model.kelvinMin));
+  els.rangeKelvin.max = String(Math.max(8000, model.kelvinMax));
+  els.rangeKelvin.disabled = isFixedDaylight;
+  els.kelvinLockHint.hidden = !isFixedDaylight;
+
+  const displayKelvin = isFixedDaylight ? model.defaultKelvin : light.kelvin;
+  els.rangeKelvin.value = displayKelvin;
+  els.valKelvin.textContent = `${displayKelvin}K`;
+  els.kelvinSwatch.style.background = kelvinToRGB(displayKelvin).hex;
   els.selectGel.value = light.gel || "none";
+
+  // Build rich Equipment & Diffuser Quirks / Notes Card
+  const mismatchHtml =
+    state.media !== model.media
+      ? `<div class="spec-alert">⚠️ 현재 <strong>${state.media === "video" ? "영상(VIDEO)" : "사진(PHOTO)"}</strong> 모드인데 <strong>${model.media === "video" ? "영상용 LED" : "사진용 스트로보"}</strong>가 선택되어 있어요. ${
+          state.media === "video"
+            ? "영상 촬영에는 지속광 LED(Aputure·Nanlite·ARRI 등)를 권장합니다."
+            : "스틸 사진에서는 순간 광량이 강한 스트로보(Profoto·Godox·Broncolor 등)가 유리합니다."
+        }</div>`
+      : "";
+
+  const colorModeLabel =
+    model.colorMode === "daylight"
+      ? "🔒 5600K 고정"
+      : model.colorMode === "bicolor"
+      ? `Bi-Color (${model.kelvinMin}~${model.kelvinMax}K)`
+      : model.colorMode === "rgbww"
+      ? "🌈 풀컬러 RGBWW"
+      : `스트로보 (${model.kelvinMin}~${model.kelvinMax}K)`;
+
+  const stopSign = diffSpec.stopsLoss > 0 ? "+" : "";
+
+  els.equipSpecNotes.innerHTML = `
+    ${mismatchHtml}
+    <div class="spec-meta-row">
+      <span class="spec-chip">마운트: ${escapeHtml(model.mount)}</span>
+      <span class="spec-chip">최대 ${model.maxPower}${model.unit}</span>
+      <span class="spec-chip ${isFixedDaylight ? "warn" : ""}">${colorModeLabel}</span>
+      <span class="spec-chip warn">디퓨저 ${stopSign}${diffSpec.stopsLoss} stop</span>
+    </div>
+    <div>
+      <div class="spec-block-title">💡 ${escapeHtml(model.brand)} ${escapeHtml(model.model)} 특이사항</div>
+      <div class="spec-block-text">${escapeHtml(model.quirks)}</div>
+    </div>
+    <div>
+      <div class="spec-block-title">🎞️ 디퓨저 · 쉐이퍼 광학 특성</div>
+      <div class="spec-block-text">${escapeHtml(diffSpec.quirk)} ${escapeHtml(shaperSpec.note)}</div>
+    </div>
+  `;
 }
 
 function renderStageToolbar() {
@@ -348,10 +440,15 @@ function renderStageToolbar() {
   els.valAmbient.textContent = `${state.ambient}%`;
   els.selectSubject.value = state.subject;
   els.selectBackdrop.value = state.backdrop;
+
+  document.querySelectorAll(".media-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.media === state.media);
+  });
 }
 
 function renderCameraControls() {
   const c = state.camera;
+  els.camFps.value = String(state.media === "photo" ? 0 : c.fps || 30);
   els.camAspect.value = c.aspect;
   els.camFocal.value = String(c.focal);
   els.camShutter.value = String(c.shutter);
@@ -362,7 +459,13 @@ function renderCameraControls() {
 
   const { evDelta } = studio.computeExposureGain(c);
   const sign = evDelta >= 0 ? "+" : "";
-  els.exposureReadout.textContent = `EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}`;
+  const modeNote =
+    state.media === "video"
+      ? `🎬 ${c.fps || 30}fps (180°)`
+      : c.shutter > 250
+      ? "📷 HSS 동조"
+      : "📷 스트로보 동조";
+  els.exposureReadout.textContent = `${modeNote} · EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}`;
 }
 
 function renderSetlist() {
@@ -432,7 +535,11 @@ function renderSetlist() {
     const val = document.createElement("span");
     val.className = "num-val";
     val.style.minWidth = "46px";
-    val.textContent = `${light.power}Ws`;
+    const m = getModelForLight(light);
+    val.textContent =
+      m.media === "video"
+        ? `${Math.min(100, Math.round((light.power / Math.max(100, m.maxPower)) * 100))}%`
+        : `${light.power}Ws`;
 
     ctrlRow.append(btnOn, btnSolo, slider, val);
     item.append(topRow, ctrlRow);
@@ -448,9 +555,13 @@ function renderSetlist() {
 
 function renderEquipmentShelf() {
   els.equipmentCards.innerHTML = "";
-  const items = EQUIPMENT_CATALOG.filter(
-    (eq) => activeShelfFilter === "all" || eq.sourceType === activeShelfFilter
-  );
+  const items = EQUIPMENT_CATALOG.filter((eq) => {
+    if (activeShelfFilter === "all") return true;
+    if (activeShelfFilter === "video" || activeShelfFilter === "photo") {
+      return eq.media === activeShelfFilter;
+    }
+    return eq.brand === activeShelfFilter;
+  });
 
   for (const eq of items) {
     const btn = document.createElement("button");
@@ -459,8 +570,8 @@ function renderEquipmentShelf() {
     btn.innerHTML = `
       <div class="equip-icon">${eq.icon}</div>
       <div class="equip-meta">
-        <div class="equip-title">${eq.title}</div>
-        <div class="equip-sub">${eq.sub}</div>
+        <div class="equip-title">${escapeHtml(eq.title)}</div>
+        <div class="equip-sub">${escapeHtml(eq.sub)}</div>
       </div>
     `;
     btn.addEventListener("click", () => addLightFromTemplate(eq));
@@ -470,19 +581,19 @@ function renderEquipmentShelf() {
 
 function addLightFromTemplate(eq) {
   const count = state.lights.length;
-  // Place new light neatly around the subject so it doesn't overlap existing lights
   const angles = [0.7, -0.7, 2.3, -2.3, 1.4, -1.4];
   const ang = angles[count % angles.length];
   const radius = 1.95;
   const x = Math.round(Math.sin(ang) * radius * 20) / 20;
   const z = Math.round(Math.cos(ang) * radius * 20) / 20;
   const y = 2.05;
-  const targetY = state.subject === "product" ? 1.15 : 1.48;
+  const targetY = state.subject === "product" ? 1.15 : 1.46;
   const aim = computeAimAngles(x, y, z, { x: 0, y: targetY, z: 0 });
 
   const newLight = {
     id: `light_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-    name: `${eq.title} #${count + 1}`,
+    modelId: eq.modelId,
+    name: `${eq.title}`,
     role: eq.role,
     sourceType: eq.sourceType,
     shaper: eq.shaper,
@@ -554,13 +665,22 @@ function renderArchiveGrid() {
     const topviewSrc = getItemTopviewImg(item);
     const c = item.camera;
 
+    const mediaKind = item.media || ((item.tags || []).includes("영상용") ? "video" : "photo");
+    const mediaBadge =
+      mediaKind === "video"
+        ? `<span class="media-mini-pill video">🎬 영상용</span>`
+        : `<span class="media-mini-pill photo">📷 사진용</span>`;
+
     card.innerHTML = `
       <div class="archive-card-media">
         <img src="${resultSrc}" alt="${item.title} 결과물" loading="lazy" />
         <img src="${topviewSrc}" alt="${item.title} 탑뷰 배치도" loading="lazy" />
       </div>
       <div class="archive-card-body">
-        ${item.situation ? `<div class="archive-situation">🎬 추천 상황: ${escapeHtml(item.situation)}</div>` : ""}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          ${item.situation ? `<div class="archive-situation">🎬 ${escapeHtml(item.situation)}</div>` : "<span></span>"}
+          ${mediaBadge}
+        </div>
         <div class="archive-card-title-row">
           <div class="archive-card-title">${escapeHtml(item.title)}</div>
           <span class="archive-light-count">${item.lights.length} LIGHTS</span>
@@ -611,11 +731,13 @@ function openDetailModal(item) {
 
   els.detailLightsTable.innerHTML = item.lights
     .map((l) => {
+      const m = getModelForLight(l);
       const shaper = SHAPER_SPECS[l.shaper]?.short || l.shaper;
+      const diff = DIFFUSER_SPECS[l.diffuser]?.short || l.diffuser;
       return `
         <div class="detail-light-row">
-          <strong>[${escapeHtml(l.role)}]</strong> ${escapeHtml(l.name)}<br />
-          <span class="muted">${shaper} · ${l.power}Ws · ${l.kelvin}K · 위치(${l.x}m, H ${l.y}m, Z ${l.z}m)</span>
+          <strong>[${escapeHtml(l.role)}]</strong> ${escapeHtml(l.name)} <span class="muted">(${escapeHtml(m.brand)} ${escapeHtml(m.model)})</span><br />
+          <span class="muted">${shaper} · ${diff} · ${l.power}${m.unit} · ${l.kelvin}K · 위치(${l.x}m, H ${l.y}m, Z ${l.z}m)</span>
         </div>
       `;
     })
@@ -635,6 +757,7 @@ function openDetailModal(item) {
 function loadItemIntoStudio(item) {
   const cloned = deepClone(item);
   state.title = cloned.title;
+  state.media = cloned.media || ((cloned.tags || []).includes("영상용") ? "video" : "photo");
   state.subject = cloned.subject || "portrait";
   state.backdrop = cloned.backdrop || "charcoal";
   state.ambient = cloned.ambient ?? 15;
@@ -666,11 +789,15 @@ function confirmSaveArchive() {
   ).map((el) => el.value);
   const notes = els.saveNotesInput.value.trim();
 
+  const mediaTag = state.media === "video" ? "영상용" : "사진용";
+  const mergedTags = Array.from(new Set([mediaTag, ...(tags.length ? tags : ["인물"])]));
+
   const newItem = {
     id: `user_${Date.now()}`,
     builtin: false,
+    media: state.media,
     title,
-    tags: tags.length ? tags : ["인물"],
+    tags: mergedTags,
     notes,
     subject: state.subject,
     backdrop: state.backdrop,
@@ -714,6 +841,41 @@ function bindEvents() {
   // Top mode tabs
   document.querySelectorAll(".mode-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchMode(btn.dataset.mode));
+  });
+
+  // Photo / Video media mode switcher
+  document.querySelectorAll(".media-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextMedia = btn.dataset.media;
+      if (state.media === nextMedia) return;
+      state.media = nextMedia;
+      if (nextMedia === "video") {
+        state.camera.fps = state.camera.fps || 30;
+        state.camera.shutter = state.camera.fps === 60 ? 125 : state.camera.fps === 24 ? 50 : 60;
+        state.camera.aperture = 2.8;
+        state.camera.nd = 8;
+        if (state.camera.aspect === "4:3" || state.camera.aspect === "3:2") {
+          state.camera.aspect = "16:9";
+        }
+        activeShelfFilter = "video";
+        showToast("🎬 영상 촬영 모드로 전환! (지속광 LED · 30fps · f/2.8 · ND 8 적용)");
+      } else {
+        state.camera.fps = 0;
+        state.camera.shutter = 125;
+        state.camera.aperture = 8;
+        state.camera.nd = 0;
+        if (state.camera.aspect === "16:9" || state.camera.aspect === "2.39:1") {
+          state.camera.aspect = "4:3";
+        }
+        activeShelfFilter = "photo";
+        showToast("📷 사진 촬영 모드로 전환! (스트로보 Ws · f/8.0 · 동조속도 1/125s 적용)");
+      }
+      document.querySelectorAll(".shelf-tab").forEach((t) => {
+        t.classList.toggle("active", t.dataset.shelf === activeShelfFilter);
+      });
+      renderEquipmentShelf();
+      syncAll();
+    });
   });
 
   els.projectNameInput.addEventListener("input", (e) => {
@@ -957,8 +1119,21 @@ function bindEvents() {
     updateSelected((l) => (l.yaw = Number(e.target.value)))
   );
 
-  els.selectSourceType.addEventListener("change", (e) =>
-    updateSelected((l) => (l.sourceType = e.target.value))
+  els.selectLightModel.addEventListener("change", (e) =>
+    updateSelected((l) => {
+      const m = LIGHT_MODELS[e.target.value];
+      if (!m) return;
+      l.modelId = m.id;
+      l.sourceType = m.sourceType;
+      l.name = `${m.brand} ${m.model} (${l.role})`;
+      l.power = Math.min(m.maxPower, l.power);
+      if (m.colorMode === "daylight") {
+        l.kelvin = m.defaultKelvin;
+      } else {
+        l.kelvin = Math.max(m.kelvinMin, Math.min(m.kelvinMax, l.kelvin));
+      }
+      showToast(`${m.brand} ${m.model} 선택됨 — 아래 특이사항을 확인하세요!`);
+    })
   );
   els.selectShaper.addEventListener("change", (e) =>
     updateSelected((l) => (l.shaper = e.target.value))
@@ -1001,6 +1176,21 @@ function bindEvents() {
   });
 
   // Camera EXIF controls
+  els.camFps.addEventListener("change", (e) => {
+    const fps = Number(e.target.value);
+    state.camera.fps = fps;
+    if (fps === 0) {
+      state.media = "photo";
+      state.camera.shutter = 125;
+      showToast("📷 PHOTO 모드 (스트로보 동조 1/125s)");
+    } else {
+      state.media = "video";
+      // 180-degree shutter rule auto-suggestion
+      state.camera.shutter = fps === 24 ? 50 : fps === 30 ? 60 : 125;
+      showToast(`🎬 ${fps}fps 적용 — 180° 셔터 법칙으로 1/${state.camera.shutter}s 자동 맞춤`);
+    }
+    syncAll();
+  });
   els.camAspect.addEventListener("change", (e) => {
     state.camera.aspect = e.target.value;
     syncAll();
@@ -1139,6 +1329,7 @@ async function restoreSavedCustomPortrait() {
 }
 
 // ================= BOOTSTRAP =================
+populateLightModelDropdown();
 bindEvents();
 renderEquipmentShelf();
 syncAll();

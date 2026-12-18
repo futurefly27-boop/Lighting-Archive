@@ -137,7 +137,7 @@ body {
   font-weight: 500;
   padding: 3px 7px;
   border-radius: var(--radius-sm);
-  width: 210px;
+  width: 165px;
 }
 #projectNameInput:hover,
 #projectNameInput:focus {
@@ -192,6 +192,134 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.media-switcher {
+  display: inline-flex;
+  flex-shrink: 0;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.media-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.14s;
+}
+.media-btn:hover {
+  color: var(--text-main);
+}
+.media-btn.active[data-media="photo"] {
+  background: #3b82f6;
+  color: #ffffff;
+}
+.media-btn.active[data-media="video"] {
+  background: #e11d48;
+  color: #ffffff;
+}
+
+.media-mini-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.media-mini-pill.photo {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+}
+.media-mini-pill.video {
+  background: rgba(225, 29, 72, 0.22);
+  color: #fda4af;
+}
+
+.kelvin-lock-hint {
+  font-size: 10.5px;
+  color: #f5c946;
+  background: rgba(232, 185, 49, 0.1);
+  border: 1px solid rgba(232, 185, 49, 0.3);
+  border-radius: var(--radius-sm);
+  padding: 5px 7px;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.spec-notes-card {
+  margin-top: 8px;
+  background: #13151a;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 9px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spec-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.spec-chip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border-subtle);
+}
+
+.spec-chip.warn {
+  background: rgba(232, 185, 49, 0.15);
+  color: var(--accent);
+  border-color: rgba(232, 185, 49, 0.45);
+}
+
+.spec-alert {
+  background: rgba(226, 85, 85, 0.15);
+  border: 1px solid rgba(226, 85, 85, 0.4);
+  color: #fca5a5;
+  padding: 5px 7px;
+  border-radius: 4px;
+  font-size: 10.5px;
+}
+
+.spec-block-title {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 10.5px;
+}
+
+.spec-block-text {
+  color: var(--text-muted);
+}
+
+.shelf-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+  margin: 0 4px;
+}
+
+.cam-mode-select {
+  font-weight: 700;
+  color: var(--accent);
 }
 
 /* ================= BUTTONS & INPUTS ================= */
@@ -940,7 +1068,7 @@ input[type="range"] {
 }
 
 .equip-card {
-  min-width: 132px;
+  min-width: 168px;
   height: 70px;
   background: var(--bg-surface);
   border: 1px solid var(--border);

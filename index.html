@@ -36,6 +36,11 @@
       </button>
     </nav>
 
+    <div class="media-switcher" role="group" aria-label="사진 또는 영상 촬영 모드">
+      <button class="media-btn" data-media="photo" type="button" title="스트로보/순간광 기반 스틸 사진 모드">📷 사진</button>
+      <button class="media-btn active" data-media="video" type="button" title="지속광 LED·FPS 기반 영상 촬영 모드">🎬 영상</button>
+    </div>
+
     <div class="topbar-actions">
       <button id="btnSaveArchive" class="btn btn-accent" type="button">+ 아카이브 저장</button>
       <button id="btnExportJson" class="btn btn-ghost" type="button" title="전체 아카이브와 현재 세팅을 JSON으로 백업">EXPORT</button>
@@ -117,15 +122,14 @@
 
           <!-- Equipment Section -->
           <section class="inspector-section">
-            <div class="section-title"><span>Equipment (장비 · 쉐이퍼)</span></div>
+            <div class="section-title">
+              <span>Equipment (장비 · 디퓨저)</span>
+              <span id="lightMediaTag" class="media-mini-pill video">🎬 영상</span>
+            </div>
 
             <div class="field-group">
-              <label for="selectSourceType">광원 타입</label>
-              <select id="selectSourceType" class="select-dark">
-                <option value="monolight">Monolight (스트로보 500Ws)</option>
-                <option value="continuous">Continuous LED (지속광 COB)</option>
-                <option value="speedlight">Speedlight (스피드라이트)</option>
-              </select>
+              <label for="selectLightModel">제조사 · 조명 모델</label>
+              <select id="selectLightModel" class="select-dark"></select>
             </div>
 
             <div class="field-group">
@@ -142,11 +146,14 @@
             </div>
 
             <div class="field-group">
-              <label for="selectDiffuser">Variants (디퓨저 · 그리드)</label>
+              <label for="selectDiffuser">Diffuser / Modifier (디퓨저 · 모디파이어)</label>
               <select id="selectDiffuser" class="select-dark">
-                <option value="double_diffuser">Internal &amp; External Diffuser (부드러운 빛)</option>
-                <option value="grid_30">Honeycomb Grid 30° (빛 집중)</option>
-                <option value="hard">No Diffuser (강한 대비 · 하드)</option>
+                <option value="double_diffuser">내부+외부 2중 디퓨저 (-1.5 stop · 최강 소프트)</option>
+                <option value="single_diffuser">단일 외부 디퓨저 (-0.8 stop · 밸런스)</option>
+                <option value="grid_30">허니콤 그리드 30° (-1.0 stop · 빛 번짐 차단)</option>
+                <option value="unbleached_muslin">북라이트 / 머슬린 반사 (-2.2 stop · 시네마)</option>
+                <option value="silver_baffle">실버 배플 / 뷰티디쉬 (+0.2 stop · 광택/뷰티)</option>
+                <option value="hard">노 디퓨저 / 하드 직광 (+0.5 stop · 고대비)</option>
               </select>
             </div>
 
@@ -164,6 +171,9 @@
                 <span id="valKelvin" class="num-val">5600K</span>
               </span>
             </div>
+            <div id="kelvinLockHint" class="kelvin-lock-hint" hidden>
+              🔒 5600K 고정(Daylight) 모델입니다. 색감 변화는 아래 Color Gel을 사용하세요!
+            </div>
 
             <div class="field-group">
               <label for="selectGel">Color Gel (컬러 필터)</label>
@@ -177,6 +187,9 @@
                 <option value="red">Deep Red (레드 무드)</option>
               </select>
             </div>
+
+            <!-- Model & Diffuser Quirks / Notes Card -->
+            <div id="equipSpecNotes" class="spec-notes-card"></div>
           </section>
         </div>
       </aside>
@@ -236,11 +249,18 @@
         <!-- Camera EXIF Settings Bar -->
         <div class="camera-bar">
           <div class="camera-bar-row">
-            <span class="cam-pill static">Full Frame</span>
+            <select id="camFps" class="cam-select cam-mode-select" title="영상 프레임레이트 (180° 셔터 자동 연동)">
+              <option value="0">📷 PHOTO</option>
+              <option value="24">🎬 24fps</option>
+              <option value="30" selected>🎬 30fps</option>
+              <option value="60">🎬 60fps</option>
+            </select>
             <select id="camAspect" class="cam-select" title="화면비">
+              <option value="16:9">16:9</option>
+              <option value="9:16">9:16</option>
+              <option value="2.39:1">2.39:1</option>
               <option value="4:3">4:3</option>
               <option value="3:2">3:2</option>
-              <option value="16:9">16:9</option>
               <option value="1:1">1:1</option>
             </select>
             <select id="camFocal" class="cam-select" title="렌즈 화각">
@@ -253,6 +273,7 @@
             </select>
             <select id="camShutter" class="cam-select" title="셔터스피드">
               <option value="30">1/30 s</option>
+              <option value="50">1/50 s</option>
               <option value="60">1/60 s</option>
               <option value="125" selected>1/125 s</option>
               <option value="250">1/250 s</option>
@@ -356,11 +377,18 @@
     <!-- BOTTOM EQUIPMENT SHELF -->
     <footer class="equipment-shelf">
       <div class="shelf-tabs">
-        <button class="shelf-tab active" data-shelf="all" type="button">ALL LIGHTS</button>
-        <button class="shelf-tab" data-shelf="monolight" type="button">MONOLIGHT</button>
-        <button class="shelf-tab" data-shelf="continuous" type="button">CONTINUOUS LED</button>
-        <button class="shelf-tab" data-shelf="speedlight" type="button">SPEEDLIGHT</button>
-        <span class="shelf-tip">클릭하면 스튜디오에 조명이 바로 추가됩니다</span>
+        <button class="shelf-tab active" data-shelf="all" type="button">전체</button>
+        <button class="shelf-tab" data-shelf="video" type="button">🎬 영상 LED</button>
+        <button class="shelf-tab" data-shelf="photo" type="button">📷 사진 스트로보</button>
+        <span class="shelf-divider"></span>
+        <button class="shelf-tab" data-shelf="Aputure" type="button">Aputure</button>
+        <button class="shelf-tab" data-shelf="Nanlite" type="button">Nanlite</button>
+        <button class="shelf-tab" data-shelf="ARRI" type="button">ARRI</button>
+        <button class="shelf-tab" data-shelf="Profoto" type="button">Profoto</button>
+        <button class="shelf-tab" data-shelf="Godox" type="button">Godox</button>
+        <button class="shelf-tab" data-shelf="Broncolor" type="button">Broncolor</button>
+        <button class="shelf-tab" data-shelf="Elinchrom" type="button">Elinchrom</button>
+        <span class="shelf-tip">브랜드·모델을 클릭하면 스튜디오에 바로 추가됩니다</span>
       </div>
       <div id="equipmentCards" class="equipment-cards"></div>
     </footer>
@@ -382,6 +410,8 @@
       <input id="archiveSearch" class="search-input" type="search" placeholder="조명 세팅, 장비(옥타박스, LED), 메모 검색..." />
       <div id="archiveFilters" class="filter-chips">
         <button class="filter-chip active" data-tag="all" type="button">전체</button>
+        <button class="filter-chip" data-tag="사진용" type="button">📷 사진용</button>
+        <button class="filter-chip" data-tag="영상용" type="button">🎬 영상용</button>
         <button class="filter-chip" data-tag="인터뷰/유튜브" type="button">인터뷰/유튜브</button>
         <button class="filter-chip" data-tag="프로필/증명" type="button">프로필/증명</button>
         <button class="filter-chip" data-tag="인물" type="button">인물</button>
