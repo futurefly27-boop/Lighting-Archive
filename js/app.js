@@ -830,7 +830,7 @@ function loadItemIntoStudio(item) {
     angle: "eye",
     roll: 0,
     monochrome: false,
-    proMist: Boolean(state.camera.proMist),
+    proMist: false,
     ...cloned.camera,
   };
   state.lights = cloned.lights;
