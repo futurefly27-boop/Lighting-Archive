@@ -510,7 +510,9 @@ export const SHOT_SIZES = {
 };
 
 export const SUBJECT_LABELS = {
-  portrait: "인물 모델 (Portrait)",
+  portrait: "3D 전신 여성 (Michelle)",
+  portrait_head: "3D 스캔 인물 헤드 (정밀 그림자)",
+  custom_glb: "내 3D 모델 (.glb)",
   product: "제품 세트 (Product)",
   sphere: "라이팅 구체 (Test)",
 };

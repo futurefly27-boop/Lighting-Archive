@@ -1,11 +1,12 @@
 // =========================================================
-// Lighting-Archive — Three.js Photorealistic Loft Studio Engine
-// + Real-time Subsurface Portrait Camera Preview & Histogram
+// Lighting-Archive — True 3D Photorealistic Studio Simulator
+// Real 3D GLB Human Models + Physical Shadows + HDR Preview
 // =========================================================
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
   BACKDROP_COLORS,
   DIFFUSER_SPECS,
@@ -13,14 +14,14 @@ import {
   getEffectiveLightColor,
   kelvinToRGB,
 } from "./presets.js";
-import {
-  buildPortraitRelightData,
-  loadImage,
-  processPortraitCutout,
-  renderPhotorealisticPortraitPreview,
-} from "./portrait-relight.js";
 
-const DEFAULT_PORTRAIT_URL = "./assets/model-korean-female.png";
+const MODEL_PATHS = {
+  michelle: "./assets/models/Michelle.glb",
+  lee_head: "./assets/models/LeePerrySmith/LeePerrySmith.glb",
+  lee_col: "./assets/models/LeePerrySmith/Map-COL.jpg",
+  lee_norm: "./assets/models/LeePerrySmith/Infinite-Level_02_Tangent_SmoothUV.jpg",
+  lee_spec: "./assets/models/LeePerrySmith/Map-SPEC.jpg",
+};
 
 export class Studio3DEngine {
   constructor({
@@ -39,14 +40,14 @@ export class Studio3DEngine {
     this.onReady = onReady;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#2a2d34");
-    this.scene.fog = new THREE.Fog("#2a2d34", 10, 22);
+    this.scene.background = new THREE.Color("#25282f");
+    this.scene.fog = new THREE.Fog("#25282f", 11, 24);
 
-    // Orbit (Stage) Camera — wide set.a.light 3D studio overview
-    this.orbitCamera = new THREE.PerspectiveCamera(42, 16 / 10, 0.1, 45);
-    this.orbitCamera.position.set(3.65, 2.25, 4.95);
+    // Orbit (Stage) Camera — positioned cleanly on left-front 3/4 so right-side key lights don't block the model!
+    this.orbitCamera = new THREE.PerspectiveCamera(40, 16 / 10, 0.1, 45);
+    this.orbitCamera.position.set(-2.95, 2.15, 4.45);
 
-    // Studio Capture Camera (used for product/sphere 3D rendering)
+    // Real 3D Studio Capture Camera (the red camera inside the scene!)
     this.studioCamera = new THREE.PerspectiveCamera(26, 4 / 3, 0.1, 30);
 
     // Main WebGLRenderer
@@ -58,49 +59,45 @@ export class Studio3DEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
-    // PMREM Studio Room Environment Map (gives realistic metallic sheen on stands, lenses & floor!)
+    // Metallic/Gloss Studio Room IBL Reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.45;
+    this.scene.environmentIntensity = 0.42;
     pmrem.dispose();
 
-    // Offscreen render target for Product / Sphere 3D preview
+    // True HDR Float RenderTarget when WebGL2 supports EXT_color_buffer_float
+    this.useFloatRT =
+      this.renderer.capabilities.isWebGL2 &&
+      Boolean(this.renderer.extensions.get("EXT_color_buffer_float"));
+
     this.rtWidth = 420;
     this.rtHeight = 315;
-    this.renderTarget = new THREE.WebGLRenderTarget(this.rtWidth, this.rtHeight, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      format: THREE.RGBAFormat,
-    });
-    this.pixelBuffer = new Uint8Array(this.rtWidth * this.rtHeight * 4);
-    this.previewCanvas.width = this.rtWidth;
-    this.previewCanvas.height = this.rtHeight;
-    this.previewImageData = this.previewCtx.createImageData(this.rtWidth, this.rtHeight);
+    this._createRenderTarget(this.rtWidth, this.rtHeight);
 
     // OrbitControls
     this.controls = new OrbitControls(this.orbitCamera, stageCanvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.target.set(0, 1.22, -0.1);
+    this.controls.target.set(0, 1.18, -0.05);
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
-    this.controls.minDistance = 1.2;
+    this.controls.minDistance = 1.1;
     this.controls.maxDistance = 11;
 
-    // 1. Real Studio Ambient Light
-    this.ambientLight = new THREE.HemisphereLight(0xe4e9f5, 0x262930, 0.25);
+    // 1. Real Photographic Ambient Studio Fill (Studiolight slider)
+    this.ambientLight = new THREE.HemisphereLight(0xeef2fa, 0x262930, 0.22);
     this.scene.add(this.ambientLight);
 
-    // 2. Editor Loft Worklight (always keeps the 3D studio room bright, warm & realistic like set.a.light 3D!)
+    // 2. Editor Loft Worklight (visible ONLY in 3D Stage, OFF during Studio Camera Preview!)
     this.editorLightGroup = new THREE.Group();
-    const editorHemi = new THREE.HemisphereLight(0xf6f7fa, 0x626670, 1.4);
-    const editorDir = new THREE.DirectionalLight(0xfffcf5, 0.62);
-    editorDir.position.set(2.8, 4.8, 3.6);
+    const editorHemi = new THREE.HemisphereLight(0xf6f7fb, 0x5c616c, 1.32);
+    const editorDir = new THREE.DirectionalLight(0xfffdf8, 0.58);
+    editorDir.position.set(-2.6, 4.6, 3.8);
     const editorFill = new THREE.DirectionalLight(0xdce6f5, 0.28);
-    editorFill.position.set(-3.2, 2.5, 2.5);
+    editorFill.position.set(3.2, 2.4, 2.5);
     this.editorLightGroup.add(editorHemi, editorDir, editorFill);
     this.scene.add(this.editorLightGroup);
 
@@ -121,17 +118,25 @@ export class Studio3DEngine {
     this.currentState = null;
     this.previewDirty = true;
     this.lastPreviewTime = 0;
+
+    // 3D Model Cache & Loaders
+    this.gltfLoader = new GLTFLoader();
+    this.texLoader = new THREE.TextureLoader();
+    this.loadedModels = {
+      portrait: null,      // Michelle.glb (full-body rigged 3D woman)
+      portrait_head: null, // LeePerrySmith.glb (3D laser-scanned portrait head)
+      custom_glb: null,    // User-uploaded .glb
+    };
+    this.modelMeta = { name: "3D 전신 여성 (Michelle)" };
+
+    // Backdrop geometry & textures
     this._backdropTexCache = new Map();
     this._lastBackdropStyle = null;
+    this.sweepGeo = null;
     this.floorTubesGroup = null;
+    this.floorTubeLights = [];
 
-    // Portrait Asset & Relight Data
-    this.portraitCanvas = null;
-    this.portraitRelightData = null;
-    this.portraitMeta = { isHeadshot: false, name: "기본 모델 (20대 한국인)" };
-    this.portraitMesh = null;
-
-    // Raycaster for clicking lights inside 3D viewport
+    // Raycaster for selecting lights in 3D viewport
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this._pointerDownPos = { x: 0, y: 0 };
@@ -142,15 +147,233 @@ export class Studio3DEngine {
     this.resize();
     this._animate();
 
-    // Load default pretty 20s Korean editorial model
-    this.setPortraitFromUrl(DEFAULT_PORTRAIT_URL, {
-      removeBg: false,
-      name: "기본 모델 (20대 한국인)",
-    }).finally(() => {
+    // Load default 3D human model (Michelle.glb) on boot
+    this._ensureModelLoaded("portrait").finally(() => {
+      this._lastSubject = null;
+      if (this.currentState) this.syncState(this.currentState);
       if (this.onReady) this.onReady();
     });
   }
 
+  _createRenderTarget(w, h) {
+    if (this.renderTarget) this.renderTarget.dispose();
+    this.rtWidth = w;
+    this.rtHeight = h;
+    this.renderTarget = new THREE.WebGLRenderTarget(w, h, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: this.useFloatRT ? THREE.FloatType : THREE.UnsignedByteType,
+    });
+    this.pixelBuffer = this.useFloatRT
+      ? new Float32Array(w * h * 4)
+      : new Uint8Array(w * h * 4);
+    this.previewCanvas.width = w;
+    this.previewCanvas.height = h;
+    this.previewImageData = this.previewCtx.createImageData(w, h);
+  }
+
+  // ================= 3D HUMAN GLB LOADERS =================
+  async _ensureModelLoaded(key) {
+    if (this.loadedModels[key]) return this.loadedModels[key];
+
+    if (key === "portrait") {
+      try {
+        const gltf = await this.gltfLoader.loadAsync(MODEL_PATHS.michelle);
+        const root = this._prepareFullBodyModel(gltf.scene, 1.68);
+        this.loadedModels.portrait = root;
+        return root;
+      } catch (err) {
+        console.error("Failed to load Michelle.glb:", err);
+        return null;
+      }
+    }
+
+    if (key === "portrait_head") {
+      try {
+        const [gltf, colTex, normTex, specTex] = await Promise.all([
+          this.gltfLoader.loadAsync(MODEL_PATHS.lee_head),
+          this.texLoader.loadAsync(MODEL_PATHS.lee_col),
+          this.texLoader.loadAsync(MODEL_PATHS.lee_norm),
+          this.texLoader.loadAsync(MODEL_PATHS.lee_spec),
+        ]);
+        colTex.colorSpace = THREE.SRGBColorSpace;
+        const headGroup = this._prepareScannedHeadModel(gltf.scene, colTex, normTex, specTex);
+        this.loadedModels.portrait_head = headGroup;
+        return headGroup;
+      } catch (err) {
+        console.error("Failed to load LeePerrySmith.glb:", err);
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Normalizes any rigged full-body Mixamo/GLB character to realistic human height (1.68m),
+   * grounds feet cleanly on the cyclorama sweep (y = 0.015), and relaxes T-pose arms into
+   * a natural standing studio portrait posture!
+   */
+  _prepareFullBodyModel(sceneObj, targetHeight = 1.68) {
+    const wrapper = new THREE.Group();
+
+    // Relax Mixamo T-Pose arms cleanly downward into a natural standing studio pose using world-space Z axis!
+    sceneObj.updateMatrixWorld(true);
+    const rotateBoneWorldAxis = (bone, worldAxis, radians) => {
+      if (!bone || !bone.parent) return;
+      bone.updateWorldMatrix(true, false);
+      const parentQ = new THREE.Quaternion();
+      bone.parent.getWorldQuaternion(parentQ);
+      const localAxis = worldAxis.clone().applyQuaternion(parentQ.invert()).normalize();
+      const q = new THREE.Quaternion().setFromAxisAngle(localAxis, radians);
+      bone.quaternion.premultiply(q);
+      bone.updateWorldMatrix(true, true);
+    };
+
+    const bones = {};
+    sceneObj.traverse((node) => {
+      if (node.isBone) {
+        const lower = node.name.toLowerCase();
+        if (lower.includes("leftarm") && !lower.includes("fore")) bones.leftArm = node;
+        else if (lower.includes("rightarm") && !lower.includes("fore")) bones.rightArm = node;
+        else if (lower.includes("leftforearm")) bones.leftForeArm = node;
+        else if (lower.includes("rightforearm")) bones.rightForeArm = node;
+        else if (lower.endsWith("head")) bones.head = node;
+        else if (lower.endsWith("spine1")) bones.spine1 = node;
+      }
+      if (node.isMesh) {
+        node.castShadow = true;
+        node.receiveShadow = true;
+        if (node.material) {
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          mats.forEach((m) => {
+            if ("roughness" in m) m.roughness = Math.max(0.58, m.roughness ?? 0.75);
+            if ("metalness" in m) m.metalness = Math.min(0.1, m.metalness ?? 0.02);
+            m.needsUpdate = true;
+          });
+        }
+      }
+    });
+
+    const worldZ = new THREE.Vector3(0, 0, 1);
+    const worldX = new THREE.Vector3(1, 0, 0);
+    const worldY = new THREE.Vector3(0, 1, 0);
+    // Lower both arms naturally alongside her hips (~72° down from T-pose)
+    if (bones.leftArm) rotateBoneWorldAxis(bones.leftArm, worldZ, -1.26);
+    if (bones.rightArm) rotateBoneWorldAxis(bones.rightArm, worldZ, 1.26);
+    // Gentle relaxed elbow softness
+    if (bones.leftForeArm) rotateBoneWorldAxis(bones.leftForeArm, worldX, -0.18);
+    if (bones.rightForeArm) rotateBoneWorldAxis(bones.rightForeArm, worldX, -0.18);
+    // Subtle lifelike 3/4 shoulder & head posture
+    if (bones.spine1) rotateBoneWorldAxis(bones.spine1, worldY, 0.12);
+    if (bones.head) rotateBoneWorldAxis(bones.head, worldY, -0.09);
+
+    sceneObj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sceneObj);
+    const size = box.getSize(new THREE.Vector3());
+    const scale = size.y > 0.001 ? targetHeight / size.y : 1;
+    sceneObj.scale.setScalar(scale);
+
+    sceneObj.updateMatrixWorld(true);
+    const scaledBox = new THREE.Box3().setFromObject(sceneObj);
+    const center = scaledBox.getCenter(new THREE.Vector3());
+    sceneObj.position.set(-center.x, 0.015 - scaledBox.min.y, -center.z);
+
+    wrapper.add(sceneObj);
+    return wrapper;
+  }
+
+  /**
+   * Builds the high-resolution 3D laser-scanned portrait head (Lee Perry-Smith)
+   * with full color/normal/specular PBR skin shading mounted on a studio portrait plinth!
+   */
+  _prepareScannedHeadModel(sceneObj, colTex, normTex, specTex) {
+    const group = new THREE.Group();
+
+    const skinMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(0xc2aba0),
+      map: colTex,
+      normalMap: normTex,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: specTex,
+      roughness: 0.76,
+      metalness: 0.0,
+      clearcoat: 0.03,
+      clearcoatRoughness: 0.58,
+      sheen: 0.2,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(0xf2c8b4),
+    });
+
+    sceneObj.traverse((node) => {
+      if (node.isMesh) {
+        node.material = skinMat;
+        node.castShadow = true;
+        node.receiveShadow = true;
+      }
+    });
+
+    sceneObj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sceneObj);
+    const size = box.getSize(new THREE.Vector3());
+    const targetHeadH = 0.42; // realistic head + neck + upper shoulders bust height
+    const scale = size.y > 0.001 ? targetHeadH / size.y : 1;
+    sceneObj.scale.setScalar(scale);
+
+    sceneObj.updateMatrixWorld(true);
+    const sBox = new THREE.Box3().setFromObject(sceneObj);
+    const c = sBox.getCenter(new THREE.Vector3());
+    // Position face center right at studio eye height y = 1.50m
+    sceneObj.position.set(-c.x, 1.48 - c.y, -c.z);
+    group.add(sceneObj);
+
+    // Sleek matte studio bust column plinth down to floor
+    const plinthH = Math.max(0.5, 1.48 - c.y + sBox.min.y - 0.015);
+    const plinthMat = new THREE.MeshStandardMaterial({
+      color: 0x20232a,
+      roughness: 0.72,
+      metalness: 0.18,
+    });
+    const neckMount = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.14, 0.12, 28),
+      plinthMat
+    );
+    neckMount.position.set(0, plinthH - 0.04, -0.02);
+    neckMount.castShadow = true;
+    neckMount.receiveShadow = true;
+    group.add(neckMount);
+
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.19, plinthH, 28),
+      plinthMat
+    );
+    column.position.set(0, 0.015 + plinthH / 2, -0.02);
+    column.castShadow = true;
+    column.receiveShadow = true;
+    group.add(column);
+
+    return group;
+  }
+
+  /**
+   * Loads any user-provided .glb file (Ready Player Me, Mixamo, VRoid, Blender) directly into the studio!
+   */
+  async loadCustomGlbFromArrayBuffer(buffer, name = "내 3D 모델") {
+    const gltf = await this.gltfLoader.parseAsync(buffer, "");
+    const root = this._prepareFullBodyModel(gltf.scene, 1.68);
+    this.loadedModels.custom_glb = root;
+    this.modelMeta = { name };
+    this._lastSubject = null;
+    if (this.currentState) {
+      this.currentState.subject = "custom_glb";
+      this.syncState(this.currentState);
+    }
+    this.previewDirty = true;
+    return this.modelMeta;
+  }
+
+  // ================= 3D STUDIO LOFT ARCHITECTURE =================
   _makeConcreteTexture(baseColor, noiseAmp, tiles = false) {
     const c = document.createElement("canvas");
     c.width = 512;
@@ -169,7 +392,6 @@ export class Studio3DEngine {
     }
     ctx.putImageData(img, 0, 0);
 
-    // Architectural concrete cloud mottling
     for (let i = 0; i < 42; i++) {
       const x = Math.random() * 512;
       const y = Math.random() * 512;
@@ -183,7 +405,6 @@ export class Studio3DEngine {
     }
 
     if (tiles) {
-      // Subtle poured-concrete expansion joints
       ctx.strokeStyle = "rgba(0,0,0,0.12)";
       ctx.lineWidth = 2;
       ctx.strokeRect(1, 1, 510, 510);
@@ -204,11 +425,11 @@ export class Studio3DEngine {
   }
 
   _buildPhotorealStudioLoft() {
-    // 1. Polished Studio Concrete Floor (subtle reflection like a real rental studio!)
-    const floorTex = this._makeConcreteTexture("#70757e", 16, true);
+    // Concrete Loft Floor
+    const floorTex = this._makeConcreteTexture("#6c717a", 15, true);
     const floorMat = new THREE.MeshStandardMaterial({
       map: floorTex,
-      roughness: 0.62,
+      roughness: 0.64,
       metalness: 0.08,
     });
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), floorMat);
@@ -216,18 +437,17 @@ export class Studio3DEngine {
     floor.receiveShadow = true;
     this.roomGroup.add(floor);
 
-    // Subtle meter grid (editor helper only)
     const grid = new THREE.GridHelper(10, 10, 0x5c6270, 0x4b505c);
     grid.position.y = 0.005;
-    grid.material.opacity = 0.25;
+    grid.material.opacity = 0.22;
     grid.material.transparent = true;
     this.helperGroup.add(grid);
 
-    // 2. Architectural Loft Walls + Baseboard Trim + Ceiling
-    const wallTex = this._makeConcreteTexture("#848992", 12, false);
+    // Loft Walls + Ceiling
+    const wallTex = this._makeConcreteTexture("#7d828b", 11, false);
     const wallMat = new THREE.MeshStandardMaterial({
       map: wallTex,
-      roughness: 0.9,
+      roughness: 0.92,
       metalness: 0.02,
     });
 
@@ -250,38 +470,31 @@ export class Studio3DEngine {
 
     const ceiling = new THREE.Mesh(
       new THREE.PlaneGeometry(12, 10),
-      new THREE.MeshStandardMaterial({ color: 0x3b3f47, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({ color: 0x353941, roughness: 0.94 })
     );
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(0, 4.35, 1.5);
     this.roomGroup.add(ceiling);
 
-    // Dark industrial baseboard skirting
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.7 });
-    const leftTrim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 10), trimMat);
-    leftTrim.position.set(-4.58, 0.06, 1.5);
-    const backTrim = new THREE.Mesh(new THREE.BoxGeometry(10, 0.12, 0.05), trimMat);
-    backTrim.position.set(0, 0.06, -3.18);
-    this.roomGroup.add(leftTrim, backTrim);
-
-    // 3. Acoustic Sound-Absorbing Studio Wall Panels (adds instant real-studio authenticity!)
-    const acousticMat = new THREE.MeshStandardMaterial({
-      color: 0x2b2f37,
-      roughness: 0.95,
-    });
+    // Acoustic Panels on side walls
+    const acousticMat = new THREE.MeshStandardMaterial({ color: 0x292d35, roughness: 0.96 });
     for (let i = 0; i < 4; i++) {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.45, 0.85), acousticMat);
-      panel.position.set(-4.56, 2.0, -1.6 + i * 1.15);
-      panel.castShadow = true;
-      panel.receiveShadow = true;
-      this.roomGroup.add(panel);
+      const panelL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.45, 0.85), acousticMat);
+      panelL.position.set(-4.56, 2.0, -1.6 + i * 1.15);
+      panelL.receiveShadow = true;
+      this.roomGroup.add(panelL);
+
+      const panelR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.45, 0.85), acousticMat);
+      panelR.position.set(4.56, 2.0, -1.6 + i * 1.15);
+      panelR.receiveShadow = true;
+      this.roomGroup.add(panelR);
     }
 
-    // 4. Overhead Studio Aluminum Truss Grid & Ceiling Soft Lights
+    // Overhead Aluminum Lighting Truss Grid
     const trussMat = new THREE.MeshStandardMaterial({
-      color: 0x22252b,
-      roughness: 0.35,
-      metalness: 0.82,
+      color: 0x1e2127,
+      roughness: 0.32,
+      metalness: 0.85,
     });
     [-2.0, 0, 2.0].forEach((z) => {
       const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 8.8, 10), trussMat);
@@ -296,46 +509,120 @@ export class Studio3DEngine {
       this.roomGroup.add(rail);
     });
 
-    // 5. Realistic Background Studio Props (Wooden Apple Box + V-Flat Reflector Board)
-    const woodMat = new THREE.MeshStandardMaterial({
-      color: 0xb68d62,
-      roughness: 0.76,
-    });
+    // Studio Props (Apple Box + V-Flat)
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0xb68d62, roughness: 0.78 });
     const appleBox = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.22, 0.3), woodMat);
-    appleBox.position.set(-3.45, 0.11, -2.35);
-    appleBox.rotation.y = 0.28;
+    appleBox.position.set(3.4, 0.11, -2.35);
+    appleBox.rotation.y = -0.32;
     appleBox.castShadow = true;
     appleBox.receiveShadow = true;
     this.roomGroup.add(appleBox);
 
     const vFlatBlack = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.9 });
-    const vFlatWhite = new THREE.MeshStandardMaterial({ color: 0xe9ecf0, roughness: 0.85 });
-    const vFlat1 = new THREE.Mesh(new THREE.BoxGeometry(0.04, 2.15, 0.95), [
-      vFlatWhite, vFlatBlack, vFlatBlack, vFlatBlack, vFlatBlack, vFlatBlack,
+    const vFlatWhite = new THREE.MeshStandardMaterial({ color: 0xe6e9ef, roughness: 0.85 });
+    const vFlat = new THREE.Mesh(new THREE.BoxGeometry(0.04, 2.15, 0.95), [
+      vFlatBlack, vFlatWhite, vFlatBlack, vFlatBlack, vFlatBlack, vFlatBlack,
     ]);
-    vFlat1.position.set(-3.95, 1.075, -1.95);
-    vFlat1.rotation.y = 0.38;
-    vFlat1.castShadow = true;
-    this.roomGroup.add(vFlat1);
+    vFlat.position.set(3.9, 1.075, -1.85);
+    vFlat.rotation.y = -0.4;
+    vFlat.castShadow = true;
+    this.roomGroup.add(vFlat);
 
-    // 6. Single Seamless Cyclorama Paper Sweep
+    // Seamless Cyclorama Sweep (high segment count so "curtain" mode deforms into real 3D cloth folds!)
     this.backdropMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(BACKDROP_COLORS.charcoal.hex),
-      roughness: 0.93,
+      roughness: 0.92,
       metalness: 0.01,
       side: THREE.DoubleSide,
     });
 
     const sweepGroup = new THREE.Group();
-    const width = 3.6;
-    const sweepGeo = new THREE.PlaneGeometry(width, 6.2, 4, 48);
-    const sPos = sweepGeo.attributes.position;
+    const width = 3.8;
+    this.sweepGeo = new THREE.PlaneGeometry(width, 6.2, 48, 48);
+    this._applySweepGeometry(false);
+
+    const sweepMesh = new THREE.Mesh(this.sweepGeo, this.backdropMat);
+    sweepMesh.receiveShadow = true;
+    sweepGroup.add(sweepMesh);
+
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xa6aebc,
+      roughness: 0.22,
+      metalness: 0.9,
+    });
+    const darkMetal = new THREE.MeshStandardMaterial({
+      color: 0x16181c,
+      roughness: 0.4,
+      metalness: 0.75,
+    });
+
+    const paperRoll = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.052, 0.052, width + 0.06, 20),
+      this.backdropMat
+    );
+    paperRoll.rotation.z = Math.PI / 2;
+    paperRoll.position.set(0, 3.55, -1.9);
+    sweepGroup.add(paperRoll);
+
+    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 4.25, 12), chromeMat);
+    crossbar.rotation.z = Math.PI / 2;
+    crossbar.position.set(0, 3.55, -1.9);
+    sweepGroup.add(crossbar);
+
+    [-2.06, 2.06].forEach((x) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.026, 3.6, 12), darkMetal);
+      pole.position.set(x, 1.8, -1.9);
+      sweepGroup.add(pole);
+    });
+
+    // Real 3D Floor RGB Tube Bars + Physical PointLights (for "curtain" style!)
+    this.floorTubesGroup = new THREE.Group();
+    this.floorTubeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: new THREE.Color("#a855f7"),
+      emissiveIntensity: 2.6,
+      roughness: 0.2,
+    });
+    const tubeGeo = new THREE.CylinderGeometry(0.022, 0.022, 1.15, 14);
+    const tubePositions = [
+      { x: -1.18, z: -1.35, ry: 0.24 },
+      { x: 1.18, z: -1.35, ry: -0.24 },
+    ];
+    tubePositions.forEach((tp) => {
+      const tube = new THREE.Mesh(tubeGeo, this.floorTubeMat);
+      tube.rotation.z = Math.PI / 2;
+      tube.rotation.y = tp.ry;
+      tube.position.set(tp.x, 0.04, tp.z);
+      this.floorTubesGroup.add(tube);
+
+      // Physical floor uplight that washes the real 3D curtain folds!
+      const pt = new THREE.PointLight(0xa855f7, 2.8, 4.5, 1.7);
+      pt.position.set(tp.x, 0.22, tp.z - 0.15);
+      this.floorTubesGroup.add(pt);
+      this.floorTubeLights.push(pt);
+    });
+    this.floorTubesGroup.visible = false;
+    sweepGroup.add(this.floorTubesGroup);
+
+    this.roomGroup.add(sweepGroup);
+  }
+
+  /**
+   * Deforms the cyclorama sweep cleanly between smooth seamless paper and real 3D draped curtain folds!
+   */
+  _applySweepGeometry(isCurtain) {
+    const sPos = this.sweepGeo.attributes.position;
     const coveRadius = 0.65;
     const floorLen = 2.4;
     const coveArc = (Math.PI / 2) * coveRadius;
 
     for (let i = 0; i < sPos.count; i++) {
-      const s = sPos.getY(i) + 3.1;
+      // Plane UV gives original x in [-1.9..+1.9] and s in [0..6.2]
+      const u = this.sweepGeo.attributes.uv.getX(i);
+      const v = this.sweepGeo.attributes.uv.getY(i);
+      const wx = (u - 0.5) * 3.8;
+      const s = v * 6.2;
+
       let wy, wz;
       if (s <= floorLen) {
         wy = 0.015;
@@ -349,73 +636,24 @@ export class Studio3DEngine {
         wy = 0.015 + coveRadius + up;
         wz = -1.25 - coveRadius;
       }
-      sPos.setY(i, wy);
-      sPos.setZ(i, wz);
+
+      if (isCurtain && wy > 0.12) {
+        // Real physical 3D curtain drape waves along vertical backdrop!
+        const blend = Math.min(1, (wy - 0.12) / 0.55);
+        const fold =
+          Math.sin(wx * 6.8 + wy * 0.25) * 0.055 +
+          Math.sin(wx * 12.5 - 0.7) * 0.022;
+        wz += fold * blend;
+      }
+
+      sPos.setXYZ(i, wx, wy, wz);
     }
-    sweepGeo.computeVertexNormals();
-    const sweepMesh = new THREE.Mesh(sweepGeo, this.backdropMat);
-    sweepMesh.receiveShadow = true;
-    sweepGroup.add(sweepMesh);
-
-    // Backdrop roll core + metallic heavy stands
-    const chromeMat = new THREE.MeshStandardMaterial({
-      color: 0x9fa6b2,
-      roughness: 0.25,
-      metalness: 0.88,
-    });
-    const darkMetal = new THREE.MeshStandardMaterial({
-      color: 0x16181c,
-      roughness: 0.42,
-      metalness: 0.7,
-    });
-
-    const paperRoll = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.052, 0.052, width + 0.06, 20),
-      this.backdropMat
-    );
-    paperRoll.rotation.z = Math.PI / 2;
-    paperRoll.position.set(0, 3.55, -1.9);
-    sweepGroup.add(paperRoll);
-
-    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 4.05, 12), chromeMat);
-    crossbar.rotation.z = Math.PI / 2;
-    crossbar.position.set(0, 3.55, -1.9);
-    sweepGroup.add(crossbar);
-
-    [-1.96, 1.96].forEach((x) => {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.026, 3.6, 12), darkMetal);
-      pole.position.set(x, 1.8, -1.9);
-      sweepGroup.add(pole);
-    });
-
-    // Optional floor RGB tube props (shown when "curtain" style is selected!)
-    this.floorTubesGroup = new THREE.Group();
-    this.floorTubeMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: new THREE.Color("#a855f7"),
-      emissiveIntensity: 2.2,
-      roughness: 0.2,
-    });
-    const tubeGeo = new THREE.CylinderGeometry(0.022, 0.022, 1.15, 14);
-    const tubeL = new THREE.Mesh(tubeGeo, this.floorTubeMat);
-    tubeL.rotation.z = Math.PI / 2;
-    tubeL.rotation.y = 0.25;
-    tubeL.position.set(-1.15, 0.04, -1.35);
-
-    const tubeR = new THREE.Mesh(tubeGeo, this.floorTubeMat);
-    tubeR.rotation.z = Math.PI / 2;
-    tubeR.rotation.y = -0.25;
-    tubeR.position.set(1.15, 0.04, -1.35);
-
-    this.floorTubesGroup.add(tubeL, tubeR);
-    this.floorTubesGroup.visible = false;
-    sweepGroup.add(this.floorTubesGroup);
-
-    this.roomGroup.add(sweepGroup);
+    sPos.needsUpdate = true;
+    this.sweepGeo.computeVertexNormals();
   }
 
   _getBackdropStyleTexture(style) {
-    if (style === "matte" || style === "gradient") return null;
+    if (style === "matte" || style === "gradient" || style === "curtain") return null;
     if (this._backdropTexCache.has(style)) return this._backdropTexCache.get(style);
 
     const c = document.createElement("canvas");
@@ -423,32 +661,19 @@ export class Studio3DEngine {
     c.height = 512;
     const ctx = c.getContext("2d");
 
-    if (style === "canvas") {
-      // Calm hand-painted linen/canvas studio texture
-      ctx.fillStyle = "#e6e6e6";
-      ctx.fillRect(0, 0, 512, 512);
-      for (let i = 0; i < 65; i++) {
-        const x = Math.random() * 512;
-        const y = Math.random() * 512;
-        const r = 35 + Math.random() * 95;
-        const g = ctx.createRadialGradient(x, y, 4, x, y, r);
-        const shade = Math.random() > 0.5 ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.11)";
-        g.addColorStop(0, shade);
-        g.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(x - r, y - r, r * 2, r * 2);
-      }
-    } else if (style === "curtain") {
-      // Soft draped studio curtain vertical folds
-      for (let x = 0; x < 512; x++) {
-        const v =
-          185 +
-          Math.sin((x / 512) * Math.PI * 18) * 42 +
-          Math.sin((x / 512) * Math.PI * 9 + 1.2) * 22;
-        const b = Math.max(85, Math.min(245, Math.round(v)));
-        ctx.fillStyle = `rgb(${b},${b},${b})`;
-        ctx.fillRect(x, 0, 1, 512);
-      }
+    // Subtle fine-woven calm studio linen/canvas texture (organic, NOT blobby!)
+    ctx.fillStyle = "#ebebeb";
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 45; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const r = 45 + Math.random() * 110;
+      const g = ctx.createRadialGradient(x, y, 6, x, y, r);
+      const shade = Math.random() > 0.5 ? "rgba(255,255,255,0.09)" : "rgba(0,0,0,0.075)";
+      g.addColorStop(0, shade);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
 
     const tex = new THREE.CanvasTexture(c);
@@ -513,36 +738,26 @@ export class Studio3DEngine {
     this.helperGroup.add(this.cameraStand);
   }
 
-  async setPortraitFromUrl(src, { removeBg = false, tolerance = 38, name = "사용자 인물" } = {}) {
-    const img = await loadImage(src);
-    const { canvas } = processPortraitCutout(img, { removeBg, tolerance, maxWidth: 680 });
-    return this.setPortraitFromCanvas(canvas, name);
-  }
-
-  setPortraitFromCanvas(canvas, name = "사용자 인물") {
-    this.portraitCanvas = canvas;
-    this.portraitRelightData = buildPortraitRelightData(canvas);
-    this.portraitMeta = {
-      isHeadshot: this.portraitRelightData.isHeadshot,
-      name,
-      aspect: canvas.width / Math.max(1, canvas.height),
-    };
-
-    if (this._lastSubject === "portrait" || !this._lastSubject) {
-      this._buildSubject("portrait");
-    }
-    this.previewDirty = true;
-    return this.portraitMeta;
-  }
-
+  // ================= SUBJECT SWITCHING =================
   _buildSubject(type) {
     while (this.subjectGroup.children.length > 0) {
       this.subjectGroup.remove(this.subjectGroup.children[0]);
     }
-    this.portraitMesh = null;
 
-    if (type === "portrait") {
-      this._buildStagePortraitSubject();
+    if (type === "portrait" || type === "portrait_head" || type === "custom_glb") {
+      const cached = this.loadedModels[type];
+      if (cached) {
+        this.subjectGroup.add(cached);
+        this.previewDirty = true;
+      } else if (type !== "custom_glb") {
+        // Trigger async load and rebuild once loaded
+        this._ensureModelLoaded(type).then((model) => {
+          if (model && this.currentState?.subject === type) {
+            this._buildSubject(type);
+            this.previewDirty = true;
+          }
+        });
+      }
     } else if (type === "product") {
       this._buildProductSubject();
     } else {
@@ -550,143 +765,47 @@ export class Studio3DEngine {
     }
   }
 
-  _buildStagePortraitSubject() {
-    if (!this.portraitCanvas || !this.portraitRelightData) {
-      const placeholder = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.18, 0.9, 8, 16),
-        new THREE.MeshStandardMaterial({ color: 0x4b515c, roughness: 0.8 })
-      );
-      placeholder.position.set(0, 1.1, 0);
-      this.subjectGroup.add(placeholder);
-      return;
-    }
-
-    const cw = this.portraitCanvas.width;
-    const ch = this.portraitCanvas.height;
-    const aspect = cw / Math.max(1, ch);
-    const isHeadshot = aspect > 0.62;
-
-    let planeH, planeW, centerY;
-    if (isHeadshot) {
-      planeH = 0.74;
-      planeW = planeH * aspect;
-      centerY = 1.44;
-    } else {
-      planeH = 1.66;
-      planeW = planeH * aspect;
-      centerY = 0.85;
-    }
-
-    const geo = new THREE.PlaneGeometry(planeW, planeH, 28, 36);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const nx = x / (planeW * 0.5);
-      const zBulge = Math.max(0, 1 - nx * nx * 0.85) * 0.11;
-      pos.setZ(i, zBulge);
-    }
-    geo.computeVertexNormals();
-
-    const albedoTex = new THREE.CanvasTexture(this.portraitCanvas);
-    albedoTex.colorSpace = THREE.SRGBColorSpace;
-    albedoTex.anisotropy = 4;
-    albedoTex.needsUpdate = true;
-
-    const normalTex = new THREE.CanvasTexture(this.portraitRelightData.normalCanvas);
-    normalTex.needsUpdate = true;
-
-    // Gentle natural material in 3D Stage (never blown-out or horror-shaded!)
-    const mat = new THREE.MeshStandardMaterial({
-      map: albedoTex,
-      normalMap: normalTex,
-      normalScale: new THREE.Vector2(0.55, 0.45),
-      transparent: true,
-      alphaTest: 0.18,
-      roughness: 0.84,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(0, centerY, -0.04);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-
-    mesh.customDepthMaterial = new THREE.MeshDepthMaterial({
-      depthPacking: THREE.RGBADepthPacking,
-      map: albedoTex,
-      alphaTest: 0.35,
-    });
-
-    this.portraitMesh = mesh;
-    this.subjectGroup.add(mesh);
-
-    // Subtle soft studio contact shadow under feet
-    const contactShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.35, 28),
-      new THREE.MeshBasicMaterial({
-        color: 0x000000,
-        transparent: true,
-        opacity: 0.26,
-        depthWrite: false,
-      })
-    );
-    contactShadow.rotation.x = -Math.PI / 2;
-    contactShadow.position.set(0, 0.018, 0);
-    this.subjectGroup.add(contactShadow);
-  }
-
   _buildProductSubject() {
     const group = new THREE.Group();
-
-    const plinthMat = new THREE.MeshStandardMaterial({
-      color: 0xd8dce3,
-      roughness: 0.65,
-      metalness: 0.05,
-    });
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.48, 0.92, 36), plinthMat);
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.48, 0.92, 36),
+      new THREE.MeshStandardMaterial({ color: 0xd8dce3, roughness: 0.65, metalness: 0.05 })
+    );
     plinth.position.set(0, 0.46, 0);
     plinth.castShadow = true;
     plinth.receiveShadow = true;
     group.add(plinth);
 
-    const bottleMat = new THREE.MeshStandardMaterial({
-      color: 0x26323d,
-      roughness: 0.22,
-      metalness: 0.25,
-    });
-    const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.115, 0.34, 32), bottleMat);
+    const bottle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.115, 0.34, 32),
+      new THREE.MeshStandardMaterial({ color: 0x26323d, roughness: 0.22, metalness: 0.25 })
+    );
     bottle.position.set(-0.04, 1.09, 0.02);
     bottle.castShadow = true;
     bottle.receiveShadow = true;
     group.add(bottle);
 
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xd9b15f,
-      roughness: 0.18,
-      metalness: 0.9,
-    });
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.09, 24), goldMat);
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.055, 0.09, 24),
+      new THREE.MeshStandardMaterial({ color: 0xd9b15f, roughness: 0.18, metalness: 0.9 })
+    );
     cap.position.set(-0.04, 1.305, 0.02);
     cap.castShadow = true;
     group.add(cap);
 
-    const orbMat = new THREE.MeshStandardMaterial({
-      color: 0xe9dfd5,
-      roughness: 0.16,
-      metalness: 0.14,
-    });
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 28, 24), orbMat);
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 28, 24),
+      new THREE.MeshStandardMaterial({ color: 0xe9dfd5, roughness: 0.16, metalness: 0.14 })
+    );
     orb.position.set(0.18, 1.03, 0.08);
     orb.castShadow = true;
     orb.receiveShadow = true;
     group.add(orb);
 
-    const cubeMat = new THREE.MeshStandardMaterial({
-      color: 0xb68b6c,
-      roughness: 0.72,
-    });
-    const cube = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.16), cubeMat);
+    const cube = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.16, 0.16),
+      new THREE.MeshStandardMaterial({ color: 0xb68b6c, roughness: 0.72 })
+    );
     cube.position.set(-0.22, 1.0, -0.06);
     cube.rotation.y = 0.4;
     cube.castShadow = true;
@@ -698,9 +817,10 @@ export class Studio3DEngine {
 
   _buildSphereSubject() {
     const group = new THREE.Group();
-
-    const pedMat = new THREE.MeshStandardMaterial({ color: 0x383d46, roughness: 0.75 });
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.9, 28), pedMat);
+    const ped = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.36, 0.9, 28),
+      new THREE.MeshStandardMaterial({ color: 0x383d46, roughness: 0.75 })
+    );
     ped.position.set(0, 0.45, 0);
     ped.receiveShadow = true;
     ped.castShadow = true;
@@ -726,33 +846,33 @@ export class Studio3DEngine {
     this.subjectGroup.add(group);
   }
 
+  // ================= 3D LIGHT FIXTURES =================
   _createLightFixture(lightData) {
     const root = new THREE.Group();
     root.userData.lightId = lightData.id;
 
     const standMat = new THREE.MeshStandardMaterial({
-      color: 0x181a1f,
-      roughness: 0.38,
-      metalness: 0.78,
+      color: 0x16181d,
+      roughness: 0.36,
+      metalness: 0.8,
     });
     const chromeMat = new THREE.MeshStandardMaterial({
-      color: 0xb0b8c4,
+      color: 0xb4bcc8,
       roughness: 0.22,
-      metalness: 0.9,
+      metalness: 0.92,
     });
     const highlightMat = new THREE.MeshBasicMaterial({
       color: 0xe8b931,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
     });
 
-    // Heavy C-Stand pole + chrome upper riser
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.022, 1, 12), standMat);
     pole.userData.lightId = lightData.id;
     root.add(pole);
 
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.06, 12), chromeMat);
-    collar.position.y = 0.75;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.06, 12), chromeMat);
+    collar.position.y = 0.78;
     root.add(collar);
 
     const baseGroup = new THREE.Group();
@@ -767,7 +887,8 @@ export class Studio3DEngine {
     }
     root.add(baseGroup);
 
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.35, 32), highlightMat);
+    // Clean sleek floor selection ring (no ugly brown/yellow paint on the softbox!)
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.34, 36), highlightMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.022;
     ring.visible = false;
@@ -777,13 +898,15 @@ export class Studio3DEngine {
     headGroup.userData.lightId = lightData.id;
     root.add(headGroup);
 
-    const spot = new THREE.SpotLight(0xffffff, 8, 18, 0.8, 0.8, 1.5);
+    // Crisp 2048x2048 soft studio shadows for true nose/chin/Rembrandt triangles!
+    const spot = new THREE.SpotLight(0xffffff, 10, 18, 0.8, 0.75, 1.6);
     spot.castShadow = true;
-    spot.shadow.mapSize.width = 1024;
-    spot.shadow.mapSize.height = 1024;
-    spot.shadow.bias = -0.0005;
-    spot.shadow.camera.near = 0.3;
-    spot.shadow.camera.far = 12;
+    spot.shadow.mapSize.width = 2048;
+    spot.shadow.mapSize.height = 2048;
+    spot.shadow.bias = -0.0003;
+    spot.shadow.normalBias = 0.012;
+    spot.shadow.camera.near = 0.35;
+    spot.shadow.camera.far = 11;
 
     const spotTarget = new THREE.Object3D();
     this.scene.add(spotTarget);
@@ -812,27 +935,27 @@ export class Studio3DEngine {
     }
     obj.currentShaper = lightData.shaper;
 
+    // Realistic matte studio black fabric shell (NEVER painted yellow!)
     const shellMat = new THREE.MeshStandardMaterial({
-      color: 0x16181d,
-      roughness: 0.58,
-      metalness: 0.32,
+      color: 0x15171c,
+      roughness: 0.68,
+      metalness: 0.22,
     });
     const silverRimMat = new THREE.MeshStandardMaterial({
-      color: 0xc8cfd9,
-      roughness: 0.28,
-      metalness: 0.85,
+      color: 0xcbd2dc,
+      roughness: 0.26,
+      metalness: 0.88,
     });
     const emitColor = new THREE.Color(getEffectiveLightColor(lightData));
     const faceMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: emitColor,
-      emissiveIntensity: lightData.on ? 1.2 : 0.04,
-      roughness: 0.35,
+      emissiveIntensity: lightData.on ? 1.3 : 0.04,
+      roughness: 0.38,
     });
     obj.faceMat = faceMat;
     obj.shellMat = shellMat;
 
-    // Pro COB / Strobe Lamp Head Housing
     const lampBody = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 0.24, 16), shellMat);
     lampBody.rotation.x = Math.PI / 2;
     lampBody.position.z = -0.15;
@@ -845,68 +968,63 @@ export class Studio3DEngine {
 
     const shaper = lightData.shaper;
     if (shaper === "octabox" || shaper === "parabolic") {
-      const radius = shaper === "parabolic" ? 0.5 : 0.44;
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, 0.34, 8, 1, true), shellMat);
+      const radius = shaper === "parabolic" ? 0.44 : 0.38;
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, 0.3, 8, 1, true), shellMat);
       cone.rotation.x = -Math.PI / 2;
-      cone.position.z = 0.06;
+      cone.position.z = 0.05;
       cone.userData.lightId = lightData.id;
       obj.headGroup.add(cone);
 
       const face = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.96, 8), faceMat);
-      face.position.z = 0.23;
+      face.position.z = 0.2;
       face.userData.lightId = lightData.id;
       obj.headGroup.add(face);
     } else if (shaper === "softbox") {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.26), shellMat);
-      box.position.z = 0.07;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.58, 0.24), shellMat);
+      box.position.z = 0.06;
       box.userData.lightId = lightData.id;
       obj.headGroup.add(box);
 
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.58), faceMat);
-      face.position.z = 0.205;
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.54), faceMat);
+      face.position.z = 0.185;
       face.userData.lightId = lightData.id;
       obj.headGroup.add(face);
     } else if (shaper === "ring") {
-      const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.036, 12, 28), faceMat);
+      const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.035, 12, 28), faceMat);
       ringMesh.position.z = 0.05;
       ringMesh.userData.lightId = lightData.id;
       obj.headGroup.add(ringMesh);
     } else if (shaper === "gobo") {
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.32, 16), shellMat);
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.082, 0.3, 16), shellMat);
       tube.rotation.x = Math.PI / 2;
-      tube.position.z = 0.08;
+      tube.position.z = 0.07;
       tube.userData.lightId = lightData.id;
       obj.headGroup.add(tube);
 
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.065, 16), faceMat);
-      lens.position.z = 0.245;
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.062, 16), faceMat);
+      lens.position.z = 0.225;
       lens.userData.lightId = lightData.id;
       obj.headGroup.add(lens);
     } else if (shaper === "bare") {
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 12), faceMat);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), faceMat);
       bulb.position.z = 0.04;
       bulb.userData.lightId = lightData.id;
       obj.headGroup.add(bulb);
     } else {
-      const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.075, 0.2, 18, 1, true), shellMat);
+      const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.072, 0.19, 18, 1, true), shellMat);
       dish.rotation.x = Math.PI / 2;
-      dish.position.z = 0.05;
+      dish.position.z = 0.04;
       dish.userData.lightId = lightData.id;
       obj.headGroup.add(dish);
 
-      const face = new THREE.Mesh(new THREE.CircleGeometry(0.15, 18), faceMat);
-      face.position.z = 0.152;
+      const face = new THREE.Mesh(new THREE.CircleGeometry(0.142, 18), faceMat);
+      face.position.z = 0.138;
       face.userData.lightId = lightData.id;
       obj.headGroup.add(face);
     }
   }
 
-  getSubjectFocusY(subjectType) {
-    if (subjectType === "product") return 1.15;
-    if (subjectType === "sphere") return 1.24;
-    return this.portraitMeta.isHeadshot ? 1.47 : 1.44;
-  }
-
+  // ================= SYNC STATE =================
   syncState(state) {
     this.currentState = state;
     this.selectedLightId = state.selectedLightId;
@@ -916,46 +1034,91 @@ export class Studio3DEngine {
       this._buildSubject(state.subject);
     }
 
+    // Backdrop Color & Real 3D Curtain / Canvas Texture
     const bgHex = BACKDROP_COLORS[state.backdrop]?.hex || BACKDROP_COLORS.charcoal.hex;
     this.backdropMat.color.set(bgHex);
 
     const bgStyle = state.backdropStyle || "matte";
     if (this._lastBackdropStyle !== bgStyle) {
       this._lastBackdropStyle = bgStyle;
+      this._applySweepGeometry(bgStyle === "curtain");
       this.backdropMat.map = this._getBackdropStyleTexture(bgStyle);
       this.backdropMat.needsUpdate = true;
     }
+
     if (this.floorTubesGroup) {
-      this.floorTubesGroup.visible = bgStyle === "curtain";
-      if (bgStyle === "curtain") {
+      const showTubes = bgStyle === "curtain";
+      this.floorTubesGroup.visible = showTubes;
+      if (showTubes) {
         const bgLight = (state.lights || []).find((l) => l.on && l.role === "BG");
         const tubeHex = bgLight ? getEffectiveLightColor(bgLight) : "#a855f7";
         this.floorTubeMat.emissive.set(tubeHex);
+        this.floorTubeLights.forEach((pt) => pt.color.set(tubeHex));
       }
     }
 
-    this.ambientLight.intensity = 0.05 + (state.ambient / 100) * 1.15;
+    // Real photographic room fill (Studiolight slider)
+    this.ambientLight.intensity = 0.04 + (state.ambient / 100) * 0.95;
 
+    // Real 3D Studio Camera Framing driven by Shot Size (bust / waist / full) + Focal Length!
     const cam = state.camera;
-    const targetY = this.getSubjectFocusY(state.subject);
+    const shotSize = state.shotSize || "waist";
     const camPos = cam.pos || { x: 0, y: 1.48, z: 2.6 };
-    this.studioCamera.position.set(camPos.x, targetY + 0.02, camPos.z);
+
+    let targetY = 1.44;
+    let camY = 1.48;
+    let effectiveZ = camPos.z;
+    let focalEffective = cam.focal || 85;
+
+    if (state.subject === "product") {
+      targetY = 1.15;
+      camY = 1.24;
+    } else if (state.subject === "sphere") {
+      targetY = 1.24;
+      camY = 1.28;
+    } else if (state.subject === "portrait_head") {
+      targetY = 1.48;
+      camY = 1.5;
+      effectiveZ = shotSize === "bust" ? Math.min(camPos.z, 1.85) : Math.max(1.9, camPos.z * 0.82);
+    } else {
+      // Full-body 3D character (Michelle / custom GLB, height 1.68m, head ~1.52m)
+      if (shotSize === "bust") {
+        targetY = 1.46;
+        camY = 1.5;
+        effectiveZ = Math.max(1.25, Math.min(2.1, camPos.z * 0.62));
+        focalEffective = Math.max(focalEffective, 75);
+      } else if (shotSize === "full") {
+        targetY = 0.88;
+        camY = 1.12;
+        effectiveZ = Math.max(2.95, camPos.z * 1.12);
+        focalEffective = Math.min(focalEffective, 50);
+      } else {
+        // waist
+        targetY = 1.28;
+        camY = 1.38;
+        effectiveZ = Math.max(1.8, Math.min(2.75, camPos.z * 0.85));
+      }
+    }
+
+    this.studioCamera.position.set(camPos.x, camY, effectiveZ);
     this.studioCamera.lookAt(0, targetY, 0);
 
     const [aw, ah] = (cam.aspect || "4:3").split(":").map(Number);
     const aspect = aw / ah;
     const sensorH = aspect >= 2.0 ? 15.1 : aspect >= 1.6 ? 20.25 : aspect < 0.8 ? 36 : 24;
-    const vFov = (2 * Math.atan(sensorH / (2 * (cam.focal || 85))) * 180) / Math.PI;
+    const vFov = (2 * Math.atan(sensorH / (2 * focalEffective)) * 180) / Math.PI;
     this.studioCamera.fov = vFov;
     this.studioCamera.aspect = aspect;
     this.studioCamera.updateProjectionMatrix();
 
+    // Update visible red 3D Studio Camera mesh
     this.cameraRig.position.copy(this.studioCamera.position);
     this.cameraRig.lookAt(0, targetY, 0);
     this.cameraRig.rotateY(Math.PI);
-    this.cameraStand.position.set(camPos.x, 0, camPos.z);
-    this.cameraStand.scale.y = Math.max(0.4, (this.studioCamera.position.y - 0.08) / 1.45);
+    this.cameraStand.position.set(camPos.x, 0, effectiveZ);
+    this.cameraStand.scale.y = Math.max(0.4, (camY - 0.08) / 1.45);
 
+    // Sync Lights
     const activeIds = new Set(state.lights.map((l) => l.id));
     for (const [id, obj] of this.lightObjects.entries()) {
       if (!activeIds.has(id)) {
@@ -1008,19 +1171,16 @@ export class Studio3DEngine {
       const penumbra = Math.max(0.12, Math.min(1.0, shaperSpec.penumbra + diffSpec.penumbraAdd));
       obj.spot.angle = angle;
       obj.spot.penumbra = penumbra;
-      // Gentle physical intensity in 3D Stage so portrait & sweep never clip harshly
+      // Calibrated physically for HDR ACES Filmic studio camera rendering!
       obj.spot.intensity = isLit
-        ? (lightData.power / 100) * 6.8 * shaperSpec.efficiency * diffSpec.intensityMul
+        ? (lightData.power / 100) * 9.8 * shaperSpec.efficiency * diffSpec.intensityMul
         : 0;
 
       const isSelected = lightData.id === state.selectedLightId;
       obj.ring.visible = isSelected;
       if (obj.faceMat) {
         obj.faceMat.emissive.set(colorHex);
-        obj.faceMat.emissiveIntensity = isLit ? 0.55 + (lightData.power / 500) * 1.25 : 0.04;
-      }
-      if (obj.shellMat) {
-        obj.shellMat.emissive.set(isSelected ? 0x6b5410 : 0x000000);
+        obj.faceMat.emissiveIntensity = isLit ? 0.65 + (lightData.power / 500) * 1.4 : 0.04;
       }
     }
 
@@ -1029,17 +1189,17 @@ export class Studio3DEngine {
 
   setOrbitView(preset) {
     if (preset === "front") {
-      this.orbitCamera.position.set(0, 1.68, 4.9);
-      this.controls.target.set(0, 1.22, 0);
+      this.orbitCamera.position.set(0, 1.65, 4.7);
+      this.controls.target.set(0, 1.18, 0);
     } else if (preset === "side") {
-      this.orbitCamera.position.set(5.0, 1.72, 0.3);
-      this.controls.target.set(0, 1.22, 0);
+      this.orbitCamera.position.set(-4.8, 1.68, 0.35);
+      this.controls.target.set(0, 1.18, 0);
     } else if (preset === "top") {
-      this.orbitCamera.position.set(0, 7.2, 0.4);
+      this.orbitCamera.position.set(0, 7.0, 0.4);
       this.controls.target.set(0, 0.3, 0);
     } else {
-      this.orbitCamera.position.set(3.65, 2.25, 4.95);
-      this.controls.target.set(0, 1.22, -0.1);
+      this.orbitCamera.position.set(-2.95, 2.15, 4.45);
+      this.controls.target.set(0, 1.18, -0.05);
     }
     this.controls.update();
   }
@@ -1053,10 +1213,11 @@ export class Studio3DEngine {
     const clampedEv = Math.max(-3.0, Math.min(3.0, evDelta));
     return {
       evDelta,
-      gain: Math.pow(2, clampedEv * 0.42),
+      gain: Math.pow(2, clampedEv * 0.48),
     };
   }
 
+  // ================= TRUE 3D HDR CAMERA PREVIEW + HISTOGRAM =================
   renderCameraPreview(force = false) {
     if (!this.currentState) return;
     const now = performance.now();
@@ -1080,38 +1241,17 @@ export class Studio3DEngine {
     }
 
     if (w !== this.rtWidth || h !== this.rtHeight) {
-      this.rtWidth = w;
-      this.rtHeight = h;
-      this.renderTarget.setSize(w, h);
-      this.pixelBuffer = new Uint8Array(w * h * 4);
-      this.previewCanvas.width = w;
-      this.previewCanvas.height = h;
-      this.previewImageData = this.previewCtx.createImageData(w, h);
+      this._createRenderTarget(w, h);
     }
 
-    const { gain } = this.computeExposureGain(cam);
-
-    // ---- PORTRAIT MODE: Use Dedicated Photorealistic Subsurface Relight Engine! ----
-    if (this.currentState.subject === "portrait" && this.portraitRelightData) {
-      const { histR, histG, histB, histL } = renderPhotorealisticPortraitPreview({
-        ctx: this.previewCtx,
-        width: w,
-        height: h,
-        relightData: this.portraitRelightData,
-        state: this.currentState,
-        exposureGain: gain,
-      });
-      this._drawHistogram(histR, histG, histB, histL);
-      return;
-    }
-
-    // ---- PRODUCT / SPHERE MODE: Pure 3D WebGL Studio Camera Render ----
+    // Pure Photographic Studio Capture: turn OFF editor worklight, helpers & light stands!
     this.editorLightGroup.visible = false;
     this.helperGroup.visible = false;
     this.lightsGroup.visible = false;
 
     const prevEnv = this.scene.environmentIntensity;
-    this.scene.environmentIntensity = 0.12 + (this.currentState.ambient / 100) * 0.25;
+    // Keep subtle physical bounce reflection scaled to Studiolight ambient
+    this.scene.environmentIntensity = 0.04 + (this.currentState.ambient / 100) * 0.22;
 
     this.renderer.setRenderTarget(this.renderTarget);
     this.renderer.render(this.scene, this.studioCamera);
@@ -1123,15 +1263,16 @@ export class Studio3DEngine {
     this.helperGroup.visible = true;
     this.lightsGroup.visible = true;
 
+    const { gain } = this.computeExposureGain(cam);
     const wbRef = kelvinToRGB(5600);
     const wbCam = kelvinToRGB(cam.kelvin || 5600);
     const wbR =
-      Math.pow(wbRef.r / Math.max(1, wbCam.r), 0.65) *
-      (cam.kelvin > 5600 ? 1 + (cam.kelvin - 5600) / 14000 : 1);
-    const wbG = Math.pow(wbRef.g / Math.max(1, wbCam.g), 0.42);
+      Math.pow(wbRef.r / Math.max(1, wbCam.r), 0.62) *
+      (cam.kelvin > 5600 ? 1 + (cam.kelvin - 5600) / 16000 : 1);
+    const wbG = Math.pow(wbRef.g / Math.max(1, wbCam.g), 0.4);
     const wbB =
-      Math.pow(wbRef.b / Math.max(1, wbCam.b), 0.65) *
-      (cam.kelvin < 5600 ? 1 + (5600 - cam.kelvin) / 10000 : 1);
+      Math.pow(wbRef.b / Math.max(1, wbCam.b), 0.62) *
+      (cam.kelvin < 5600 ? 1 + (5600 - cam.kelvin) / 12000 : 1);
 
     const out = this.previewImageData.data;
     const histR = new Uint32Array(64);
@@ -1139,23 +1280,39 @@ export class Studio3DEngine {
     const histB = new Uint32Array(64);
     const histL = new Uint32Array(64);
 
-    const filmic = (v) => {
+    // True ACES Filmic Tone Mapping + exact sRGB encoding from linear HDR radiance!
+    const normScale = this.useFloatRT ? 1.0 : 1 / 255;
+    const baseExp = 1.08 * gain;
+
+    const acesToSrgb = (v) => {
       if (v <= 0) return 0;
-      const x = v / 255;
-      const mapped = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
-      return Math.min(255, Math.max(0, Math.pow(Math.max(0, mapped), 1 / 2.15) * 255));
+      const mapped = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14);
+      const clamped = Math.max(0, Math.min(1, mapped));
+      // Exact sRGB transfer curve
+      const srgb =
+        clamped <= 0.0031308
+          ? clamped * 12.92
+          : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+      return Math.min(255, Math.max(0, Math.round(srgb * 255)));
     };
 
     for (let y = 0; y < h; y++) {
       const srcRow = (h - 1 - y) * w * 4;
       const dstRow = y * w * 4;
+      const yn = (y / h - 0.5) * 1.4;
       for (let x = 0; x < w; x++) {
         const si = srcRow + x * 4;
         const di = dstRow + x * 4;
+        const xn = (x / w - 0.5) * 1.4;
+        const vig = Math.max(0.76, 1 - (xn * xn + yn * yn) * 0.14);
 
-        const r = filmic(this.pixelBuffer[si] * gain * wbR * 1.45);
-        const g = filmic(this.pixelBuffer[si + 1] * gain * wbG * 1.45);
-        const b = filmic(this.pixelBuffer[si + 2] * gain * wbB * 1.45);
+        const lr = this.pixelBuffer[si] * normScale * baseExp * wbR * vig;
+        const lg = this.pixelBuffer[si + 1] * normScale * baseExp * wbG * vig;
+        const lb = this.pixelBuffer[si + 2] * normScale * baseExp * wbB * vig;
+
+        const r = acesToSrgb(lr);
+        const g = acesToSrgb(lg);
+        const b = acesToSrgb(lb);
 
         out[di] = r;
         out[di + 1] = g;
