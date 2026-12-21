@@ -14,6 +14,7 @@ import {
   SHOT_SIZES,
   SUBJECT_LABELS,
   computeAimAngles,
+  getEffectiveLightColor,
   kelvinToRGB,
 } from "./presets.js";
 import { Studio3DEngine } from "./studio3d.js";
@@ -147,8 +148,11 @@ const els = {
 
   // Setlist
   setlistCamSummary: $("setlistCamSummary"),
+  setlistBgSwatch: $("setlistBgSwatch"),
   setlistBgSummary: $("setlistBgSummary"),
   setlistSubjSummary: $("setlistSubjSummary"),
+  setlistLightsCount: $("setlistLightsCount"),
+  btnSetlistQuickReset: $("btnSetlistQuickReset"),
   setlistLights: $("setlistLights"),
 
   // Equipment shelf
@@ -496,34 +500,108 @@ function renderCameraControls() {
   els.exposureReadout.textContent = `EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}${c.monochrome ? " · B&W" : ""}`;
 }
 
+function formatLightPowerLabel(light, model) {
+  if (model.media === "video") {
+    const pct = Math.min(100, Math.round((light.power / Math.max(10, model.maxPower)) * 100));
+    return `${pct}%`;
+  }
+  return `${Math.round(light.power)}Ws`;
+}
+
 function renderSetlist() {
   const c = state.camera;
-  els.setlistCamSummary.textContent = `${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso}`;
-  els.setlistBgSummary.textContent = `${BACKDROP_COLORS[state.backdrop]?.label || state.backdrop} · ${BACKDROP_STYLES[state.backdropStyle]?.short || "매트"}`;
-  els.setlistSubjSummary.textContent =
-    state.subject === "custom_glb"
-      ? studio.modelMeta?.name || "내 3D 모델 (.glb)"
-      : SUBJECT_LABELS[state.subject] || state.subject;
+  const mediaLabel = state.media === "video" ? `${c.fps || 30}fps` : "PHOTO";
+  const angleShort = CAMERA_ANGLES[c.angle || "eye"]?.short || "정면";
+  els.setlistCamSummary.textContent = `${mediaLabel} · ${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso} · ${angleShort}`;
+
+  const bgSpec = BACKDROP_COLORS[state.backdrop];
+  if (els.setlistBgSwatch) {
+    els.setlistBgSwatch.style.background = bgSpec?.hex || "#23252a";
+  }
+  els.setlistBgSummary.textContent = `${bgSpec?.label || state.backdrop} · ${BACKDROP_STYLES[state.backdropStyle]?.short || "매트"} · 환경광 ${state.ambient}%`;
+
+  const isPhotoMode =
+    (state.previewMode || "photo") === "photo" &&
+    (state.subject === "portrait" || state.subject === "portrait_head");
+  if (isPhotoMode) {
+    els.setlistSubjSummary.textContent = studio.photoModels?.customName
+      ? `실사 · ${studio.photoModels.customName}`
+      : "실사 · 20대 한국인 모델";
+  } else {
+    els.setlistSubjSummary.textContent =
+      state.subject === "custom_glb"
+        ? studio.modelMeta?.name || "내 3D 모델 (.glb)"
+        : SUBJECT_LABELS[state.subject] || state.subject;
+  }
+
+  const activeCount = state.lights.filter(
+    (l) => l.on && (!state.soloLightId || state.soloLightId === l.id)
+  ).length;
+  els.setlistLightsCount.textContent = `조명 ${state.lights.length}등 (점등 ${activeCount})`;
+
+  const hasOffLights = state.lights.some((l) => !l.on);
+  if (state.soloLightId) {
+    els.btnSetlistQuickReset.textContent = "솔로 해제";
+    els.btnSetlistQuickReset.hidden = false;
+  } else if (hasOffLights) {
+    els.btnSetlistQuickReset.textContent = "모두 켜기";
+    els.btnSetlistQuickReset.hidden = false;
+  } else {
+    els.btnSetlistQuickReset.hidden = true;
+  }
 
   els.setlistLights.innerHTML = "";
   for (const light of state.lights) {
+    const m = getModelForLight(light);
+    const shaperShort = SHAPER_SPECS[light.shaper]?.short || light.shaper;
+    const dist = Math.hypot(light.x, light.z).toFixed(1);
+    const deg = Math.round(Math.abs((Math.atan2(light.x, light.z) * 180) / Math.PI));
+    const isMutedBySolo = Boolean(state.soloLightId && state.soloLightId !== light.id);
+
     const item = document.createElement("div");
     item.className = "setlist-item";
     if (light.id === state.selectedLightId) item.classList.add("selected");
     if (!light.on) item.classList.add("off");
+    if (isMutedBySolo) item.classList.add("muted-by-solo");
 
     const topRow = document.createElement("div");
     topRow.className = "setlist-item-top";
 
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "setlist-name";
-    nameSpan.textContent = `${SHAPER_SPECS[light.shaper]?.icon || "⬢"} ${light.name}`;
+    const swatch = document.createElement("span");
+    swatch.className = "setlist-swatch";
+    swatch.style.background = getEffectiveLightColor(light);
+    swatch.title = light.gel && light.gel !== "none" ? `젤: ${light.gel}` : `${light.kelvin}K`;
 
     const roleSpan = document.createElement("span");
-    roleSpan.className = "role-badge";
+    roleSpan.className = "setlist-role-pill";
     roleSpan.textContent = light.role;
 
-    topRow.append(nameSpan, roleSpan);
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "setlist-name";
+    nameSpan.textContent = light.name;
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "setlist-del-btn";
+    delBtn.title = "조명 삭제";
+    delBtn.textContent = "×";
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.lights = state.lights.filter((l) => l.id !== light.id);
+      if (state.soloLightId === light.id) state.soloLightId = null;
+      if (state.selectedLightId === light.id) {
+        state.selectedLightId = state.lights[0]?.id || null;
+      }
+      syncAll();
+      showToast("조명을 삭제했어요.");
+    });
+
+    topRow.append(swatch, roleSpan, nameSpan, delBtn);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "setlist-item-meta";
+    const gelText = light.gel && light.gel !== "none" ? ` · ${light.gel}` : "";
+    metaRow.textContent = `${shaperShort} · ${light.kelvin}K${gelText} · ${dist}m · ${deg}° · H ${light.y.toFixed(1)}m`;
 
     const ctrlRow = document.createElement("div");
     ctrlRow.className = "setlist-item-controls";
@@ -542,6 +620,7 @@ function renderSetlist() {
     btnSolo.type = "button";
     btnSolo.className = `setlist-mini-btn ${state.soloLightId === light.id ? "active" : ""}`;
     btnSolo.textContent = "S";
+    btnSolo.title = "이 조명만 단독 켜기 (Solo)";
     btnSolo.addEventListener("click", (e) => {
       e.stopPropagation();
       state.soloLightId = state.soloLightId === light.id ? null : light.id;
@@ -550,27 +629,30 @@ function renderSetlist() {
 
     const slider = document.createElement("input");
     slider.type = "range";
-    slider.min = "10";
-    slider.max = "500";
-    slider.step = "5";
-    slider.value = String(light.power);
+    slider.min = m.media === "video" ? "5" : "10";
+    slider.max = String(m.maxPower);
+    slider.step = m.maxPower <= 100 ? "1" : "5";
+    slider.value = String(Math.min(m.maxPower, light.power));
     slider.addEventListener("click", (e) => e.stopPropagation());
-    slider.addEventListener("input", (e) => {
-      light.power = Number(e.target.value);
-      syncAll();
-    });
 
     const val = document.createElement("span");
     val.className = "num-val";
-    val.style.minWidth = "46px";
-    const m = getModelForLight(light);
-    val.textContent =
-      m.media === "video"
-        ? `${Math.min(100, Math.round((light.power / Math.max(100, m.maxPower)) * 100))}%`
-        : `${light.power}Ws`;
+    val.style.minWidth = "44px";
+    val.textContent = formatLightPowerLabel(light, m);
+
+    // Update smoothly WITHOUT destroying/rebuilding SETLIST DOM mid-drag!
+    slider.addEventListener("input", (e) => {
+      light.power = Number(e.target.value);
+      val.textContent = formatLightPowerLabel(light, m);
+      studio.syncState(state);
+      topview.render();
+      if (state.selectedLightId === light.id) {
+        renderInspector();
+      }
+    });
 
     ctrlRow.append(btnOn, btnSolo, slider, val);
-    item.append(topRow, ctrlRow);
+    item.append(topRow, metaRow, ctrlRow);
 
     item.addEventListener("click", () => {
       state.selectedLightId = light.id;
@@ -1420,6 +1502,18 @@ function bindEvents() {
       $("setlistTab").classList.toggle("active", target === "setlist");
       if (target === "topview") requestAnimationFrame(() => topview.render());
     });
+  });
+
+  els.btnSetlistQuickReset.addEventListener("click", () => {
+    if (state.soloLightId) {
+      state.soloLightId = null;
+      syncAll();
+      showToast("솔로 모드를 해제했어요.");
+    } else {
+      state.lights.forEach((l) => (l.on = true));
+      syncAll();
+      showToast("모든 조명을 켰어요.");
+    }
   });
 
   // Bottom Shelf Tabs
