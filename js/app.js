@@ -17,13 +17,13 @@ import {
   computeLiveContrastRatio,
   getEffectiveLightColor,
   kelvinToRGB,
-} from "./presets.js?v=2.18";
-import { Studio3DEngine } from "./studio3d.js?v=2.18";
+} from "./presets.js?v=2.19";
+import { Studio3DEngine } from "./studio3d.js?v=2.19";
 import {
   TopviewController,
   downloadLightingSheetPng,
   renderTopviewDataUrl,
-} from "./topview.js?v=2.18";
+} from "./topview.js?v=2.19";
 
 const STORAGE_KEY = "lighting_archive_user_items_v1";
 const OVERRIDE_PHOTOS_KEY = "lighting_archive_photo_overrides_v1";
@@ -142,6 +142,11 @@ const els = {
   btnToggleBw: $("btnToggleBw"),
   btnToggleGrid: $("btnToggleGrid"),
   btnToggleHist: $("btnToggleHist"),
+  btnToggleAb: $("btnToggleAb"),
+  abCompareOverlay: $("abCompareOverlay"),
+  abSnapshotImg: $("abSnapshotImg"),
+  abDivider: $("abDivider"),
+  btnShareUrl: $("btnShareUrl"),
   btnUndo: $("btnUndo"),
   btnRedo: $("btnRedo"),
   btnPreviewPhoto: $("btnPreviewPhoto"),
@@ -437,14 +442,17 @@ const studio = new Studio3DEngine({
     state.selectedLightId = id;
     syncAll();
   },
-  onMoveLight: (id, x, z) => {
+  onMoveLight: (id, x, z, y) => {
     const light = state.lights.find((l) => l.id === id);
     if (!light) return;
     light.x = x;
     light.z = z;
+    if (typeof y === "number") {
+      light.y = y;
+    }
     if (light.role !== "BG") {
       const targetY = state.subject === "product" ? 1.15 : 1.46;
-      const aim = computeAimAngles(x, light.y, z, { x: 0, y: targetY, z: 0 });
+      const aim = computeAimAngles(light.x, light.y, light.z, { x: 0, y: targetY, z: 0 });
       light.yaw = aim.yaw;
       light.pitch = aim.pitch;
     }
@@ -490,17 +498,23 @@ function populateLightModelDropdown() {
   videoGroup.label = "VIDEO · 지속광 (Continuous LED)";
   const photoGroup = document.createElement("optgroup");
   photoGroup.label = "PHOTO · 스트로보 (Strobe / Flash)";
+  const helperGroup = document.createElement("optgroup");
+  helperGroup.label = "HELPER · 반사판 / 블랙 V-플랫";
 
   for (const m of Object.values(LIGHT_MODELS)) {
     const opt = document.createElement("option");
     opt.value = m.id;
-    opt.textContent = `${m.brand} ${m.model} (${m.maxPower}${m.unit})`;
+    opt.textContent =
+      m.media === "helper"
+        ? `${m.model}`
+        : `${m.brand} ${m.model} (${m.maxPower}${m.unit})`;
     if (m.media === "video") videoGroup.appendChild(opt);
+    else if (m.media === "helper") helperGroup.appendChild(opt);
     else photoGroup.appendChild(opt);
   }
 
   els.selectLightModel.innerHTML = "";
-  els.selectLightModel.append(videoGroup, photoGroup);
+  els.selectLightModel.append(videoGroup, photoGroup, helperGroup);
 }
 
 function getModelForLight(light) {
@@ -855,7 +869,7 @@ function renderEquipmentShelf() {
   els.equipmentCards.innerHTML = "";
   const items = EQUIPMENT_CATALOG.filter((eq) => {
     if (activeShelfFilter === "all") return true;
-    if (activeShelfFilter === "video" || activeShelfFilter === "photo") {
+    if (activeShelfFilter === "video" || activeShelfFilter === "photo" || activeShelfFilter === "helper") {
       return eq.media === activeShelfFilter;
     }
     return eq.brand === activeShelfFilter;
@@ -1273,6 +1287,90 @@ function bindEvents() {
 
   els.projectNameInput.addEventListener("input", (e) => {
     state.title = e.target.value;
+  });
+
+  // 1-Click Shareable URL Link
+  els.btnShareUrl.addEventListener("click", async () => {
+    try {
+      const payload = {
+        t: state.title,
+        m: state.media,
+        ss: state.shotSize,
+        sb: state.subject,
+        pm: state.previewMode,
+        ph: state.photoModel,
+        bg: state.backdrop,
+        bs: state.backdropStyle,
+        am: state.ambient,
+        hz: state.haze ? 1 : 0,
+        c: state.camera,
+        l: state.lights,
+      };
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      let bin = "";
+      for (const b of bytes) bin += String.fromCharCode(b);
+      const encoded = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const shareUrl = `${window.location.origin}${window.location.pathname}#s=${encoded}`;
+      window.history.replaceState(null, "", `#s=${encoded}`);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast("공유 링크가 클립보드에 복사되었어요! 팀원에게 바로 보내세요.");
+      } else {
+        showToast("주소창에 공유 링크가 생성되었어요! 주소를 복사해 공유하세요.");
+      }
+    } catch (err) {
+      console.error(err);
+      showToast("공유 링크 생성에 실패했어요.");
+    }
+  });
+
+  // Preview A/B Split Compare Slider
+  let abSplitPct = 50;
+  const setAbSplit = (pct) => {
+    abSplitPct = Math.max(4, Math.min(96, pct));
+    els.abDivider.style.left = `${abSplitPct}%`;
+    els.abSnapshotImg.style.clipPath = `inset(0 ${100 - abSplitPct}% 0 0)`;
+  };
+  els.btnToggleAb.addEventListener("click", () => {
+    const active = els.btnToggleAb.classList.toggle("active");
+    if (active) {
+      els.abSnapshotImg.src = studio.capturePreviewDataUrl();
+      setAbSplit(50);
+      els.abCompareOverlay.hidden = false;
+      showToast("A/B 비교 시작 — 조명을 바꾼 뒤 가운데 선을 좌우로 드래그해 비교하세요!");
+    } else {
+      els.abCompareOverlay.hidden = true;
+    }
+  });
+  let abDragging = false;
+  const updateAbFromPointer = (e) => {
+    const rect = els.abCompareOverlay.getBoundingClientRect();
+    const pct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+    setAbSplit(pct);
+  };
+  els.abCompareOverlay.addEventListener("pointerdown", (e) => {
+    abDragging = true;
+    els.abCompareOverlay.setPointerCapture?.(e.pointerId);
+    updateAbFromPointer(e);
+  });
+  els.abCompareOverlay.addEventListener("pointermove", (e) => {
+    if (abDragging) updateAbFromPointer(e);
+  });
+  els.abCompareOverlay.addEventListener("pointerup", () => (abDragging = false));
+  els.abCompareOverlay.addEventListener("pointercancel", () => (abDragging = false));
+
+  // Mobile / Tablet On-Set Panel Switcher
+  document.querySelectorAll(".mob-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".mob-tab").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const ws = document.querySelector(".studio-workspace");
+      if (ws) ws.dataset.mobpanel = btn.dataset.mobpanel;
+      requestAnimationFrame(() => {
+        studio.resize();
+        topview.render();
+      });
+    });
   });
 
   // Lighting Plot PNG Sheet Download (Topbar & Detail Modal)
@@ -1794,9 +1892,46 @@ function bindEvents() {
   window.addEventListener("resize", () => topview.render());
 }
 
+function tryLoadSharedStateFromHash() {
+  const hash = window.location.hash || "";
+  if (!hash.startsWith("#s=")) return false;
+  try {
+    let b64 = hash.slice(3).replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const p = JSON.parse(new TextDecoder().decode(bytes));
+    if (p && Array.isArray(p.l) && p.c) {
+      state.title = p.t || "공유된 조명 세팅";
+      state.media = p.m || "photo";
+      state.shotSize = p.ss || "waist";
+      state.subject = p.sb || "portrait";
+      state.previewMode = p.pm || "photo";
+      state.photoModel = p.ph || "casual_female";
+      state.backdrop = p.bg || "charcoal";
+      state.backdropStyle = p.bs || "matte";
+      state.ambient = p.am ?? 14;
+      state.haze = Boolean(p.hz);
+      state.camera = { angle: "eye", roll: 0, monochrome: false, proMist: false, ...p.c };
+      state.lights = p.l;
+      state.selectedLightId = p.l[0]?.id || null;
+      state.soloLightId = null;
+      return true;
+    }
+  } catch (err) {
+    console.warn("Invalid share hash:", err);
+  }
+  return false;
+}
+
 // ================= BOOTSTRAP =================
+const loadedShared = tryLoadSharedStateFromHash();
 populateLightModelDropdown();
 bindEvents();
 renderEquipmentShelf();
 syncAll();
 commitHistoryNow();
+if (loadedShared) {
+  showToast(`공유된 조명 세팅 "${state.title}"을(를) 불러왔어요!`);
+}

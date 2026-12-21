@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Lighting-Archive — 3D Studio Lighting Simulator &amp; Recipe Book</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1015'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23eab308'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=2.18" />
+  <link rel="stylesheet" href="./styles.css?v=2.19" />
   <script type="importmap">
     {
       "imports": {
@@ -62,6 +62,10 @@
         </button>
       </div>
 
+      <button id="btnShareUrl" class="btn btn-ghost" type="button" title="현재 조명 세팅을 웹 링크로 복사해 팀원과 공유">
+        <svg class="ic-sm" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+        공유
+      </button>
       <button id="btnDownloadSheet" class="btn btn-ghost" type="button" title="현장용 1장 조명 배치도 시트(PNG) 다운로드">
         <svg class="ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         시트 PNG
@@ -75,7 +79,12 @@
 
   <!-- ================= STUDIO VIEW ================= -->
   <main id="studioView" class="studio-view">
-    <div class="studio-workspace">
+    <div id="mobilePanelTabs" class="mobile-panel-tabs" role="tablist" aria-label="모바일 현장 패널 전환">
+      <button class="mob-tab active" data-mobpanel="preview" type="button">프리뷰 · 탑뷰</button>
+      <button class="mob-tab" data-mobpanel="stage" type="button">3D 무대</button>
+      <button class="mob-tab" data-mobpanel="inspector" type="button">조명 설정</button>
+    </div>
+    <div class="studio-workspace" data-mobpanel="preview">
 
       <!-- LEFT PANEL: LIGHT INSPECTOR -->
       <aside class="inspector-panel">
@@ -100,6 +109,7 @@
                 <option value="RIM">RIM / BACK · 윤곽</option>
                 <option value="BG">BACKGROUND · 배경</option>
                 <option value="PRACTICAL">PRACTICAL · 포인트</option>
+                <option value="FLAG">FLAG · 차광 (네거티브 필)</option>
               </select>
               <div class="quick-btn-row">
                 <button id="btnLightPower" class="icon-btn active" type="button" title="전원 켜기/끄기">ON</button>
@@ -166,6 +176,8 @@
                 <option value="ring">Ring Light — Ø 30 cm</option>
                 <option value="gobo">Gobo / Spot Projector</option>
                 <option value="bare">Bare Bulb (직광)</option>
+                <option value="bounce_panel">Bounce Reflector — 90×120 cm</option>
+                <option value="black_vflat">Black V-Flat / Flag (차광판)</option>
               </select>
             </div>
 
@@ -274,7 +286,7 @@
           <canvas id="studio3dCanvas"></canvas>
           <div id="studioLoadingBadge" class="stage-loading">3D 스튜디오 불러오는 중...</div>
           <div class="stage-hint">
-            조명 드래그: <strong>3D 이동</strong> · 빈공간: 회전 · 휠: 줌 · 단축키: <strong>Ctrl+Z</strong> / <strong>Space</strong> / <strong>S</strong> / <strong>Del</strong>
+            조명 드래그: <strong>이동</strong> · <strong>Shift+드래그</strong>: 높이 · 빈공간: 회전 · 단축키: <strong>Ctrl+Z / Space / S / Del</strong>
           </div>
         </div>
       </section>
@@ -371,6 +383,14 @@
           </div>
           <div id="previewFrame" class="preview-frame">
             <canvas id="cameraPreviewCanvas" width="420" height="315"></canvas>
+            <div id="abCompareOverlay" class="ab-overlay" hidden>
+              <img id="abSnapshotImg" class="ab-before-img" alt="이전 세팅 A" />
+              <div id="abDivider" class="ab-divider" style="left: 50%">
+                <span class="ab-handle">↔</span>
+              </div>
+              <span class="ab-tag ab-tag-a">A 이전</span>
+              <span class="ab-tag ab-tag-b">B 현재</span>
+            </div>
             <div id="afGuideOverlay" class="af-overlay">
               <span class="af-box"></span>
             </div>
@@ -383,6 +403,7 @@
               <button class="shot-btn" data-shot="full" type="button">풀샷</button>
             </div>
             <div class="preview-tool-btns">
+              <button id="btnToggleAb" class="mini-toggle" type="button" title="현재 화면을 A로 고정하고 조명 변경 후 전/후 비교">A/B</button>
               <button id="btnToggleMist" class="mini-toggle active" type="button" title="Black Pro-Mist 1/4 할레이션 블룸 필터">MIST</button>
               <button id="btnToggleBw" class="mini-toggle" type="button" title="흑백 모노크롬 프리뷰">B&amp;W</button>
               <button id="btnToggleGrid" class="mini-toggle active" type="button" title="AF·삼분할 가이드">AF</button>
@@ -458,6 +479,7 @@
         <button class="shelf-tab active" data-shelf="all" type="button">전체</button>
         <button class="shelf-tab" data-shelf="video" type="button">VIDEO LED</button>
         <button class="shelf-tab" data-shelf="photo" type="button">PHOTO STROBE</button>
+        <button class="shelf-tab" data-shelf="helper" type="button">반사판 · 플래그</button>
         <span class="shelf-divider"></span>
         <button class="shelf-tab" data-shelf="Aputure" type="button">Aputure</button>
         <button class="shelf-tab" data-shelf="Nanlite" type="button">Nanlite</button>
@@ -641,6 +663,6 @@
   <!-- Toast notification -->
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="./js/app.js?v=2.18b"></script>
+  <script type="module" src="./js/app.js?v=2.19"></script>
 </body>
 </html>

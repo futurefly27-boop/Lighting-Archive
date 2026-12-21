@@ -348,6 +348,50 @@ export const LIGHT_MODELS = {
     quirks:
       "인물·증명·프로필 스튜디오에서 사랑받는 모델. 중앙 우산 홀 구조와 전용 딥 옥타(Rotalux)의 균일한 확산 덕분에 얼굴 피부 톤이 부드럽고 자연스럽게 떨어집니다.",
   },
+
+  // ---- STUDIO HELPERS (REFLECTOR & NEGATIVE FILL FLAG) ----
+  reflector_board: {
+    id: "reflector_board",
+    brand: "Studio Helper",
+    model: "화이트/실버 반사판 (90×120)",
+    media: "helper",
+    sourceType: "continuous",
+    mount: "C-스탠드 그립",
+    maxPower: 150,
+    unit: "%",
+    colorMode: "daylight",
+    kelvinMin: 5600,
+    kelvinMax: 5600,
+    defaultKelvin: 5600,
+    defaultShaper: "bounce_panel",
+    defaultDiffuser: "double_diffuser",
+    role: "FILL",
+    icon: "⬜",
+    badge: "그림자 채우기 · 1등 가성비 필수",
+    quirks:
+      "키라이트 반대편에 세워 자연스럽게 그림자를 채워주는 화이트/실버 반사판. 조명 1등만 있을 때 가장 자연스러운 2:1~3:1 입체감을 만드는 실전 필수 도구입니다.",
+  },
+  black_flag: {
+    id: "black_flag",
+    brand: "Studio Helper",
+    model: "블랙 V-플랫 · 플래그 (네거티브 필)",
+    media: "helper",
+    sourceType: "continuous",
+    mount: "C-스탠드 / 자립형",
+    maxPower: 100,
+    unit: "%",
+    colorMode: "daylight",
+    kelvinMin: 5600,
+    kelvinMax: 5600,
+    defaultKelvin: 5600,
+    defaultShaper: "black_vflat",
+    defaultDiffuser: "bare_hard",
+    role: "FLAG",
+    icon: "⬛",
+    badge: "빛 차단 · 그림자 깊이 강화",
+    quirks:
+      "반사광을 흡수해 얼굴 한쪽 그림자를 더 깊고 묵직하게 깎아주는 네거티브 필(Negative Fill) 도구. 흰 벽 스튜디오에서 3:1~5:1 드라마틱 대비를 만들 때 필수입니다.",
+  },
 };
 
 export const LIGHT_BRANDS = [
@@ -423,6 +467,24 @@ export const SHAPER_SPECS = {
     penumbra: 0.25,
     efficiency: 1.15,
     note: "360°로 퍼지는 날것의 직광. 강한 그림자와 태양광 느낌, 혹은 우산/벽면 바운스용으로 사용합니다.",
+  },
+  bounce_panel: {
+    label: "Bounce Reflector — 90×120 cm",
+    short: "반사판 90×120",
+    icon: "⬜",
+    angle: 1.18,
+    penumbra: 0.96,
+    efficiency: 0.52,
+    note: "키라이트 빛을 부드럽게 되받아 그림자 면의 디테일을 살려주는 화이트/실버 반사판.",
+  },
+  black_vflat: {
+    label: "Black V-Flat / Flag (차광판)",
+    short: "블랙 V-플랫",
+    icon: "⬛",
+    angle: 0.9,
+    penumbra: 0.5,
+    efficiency: 0.0,
+    note: "주변 반사광을 흡수해 그림자 면을 더 깊고 또렷하게 만드는 네거티브 필(Negative Fill) 차광판.",
   },
 };
 
@@ -531,14 +593,14 @@ export const EQUIPMENT_CATALOG = Object.values(LIGHT_MODELS).map((m) => ({
   id: `eq_${m.id}`,
   modelId: m.id,
   brand: m.brand,
-  title: `${m.brand} ${m.model}`,
-  sub: `${m.media === "video" ? "🎬 영상" : "📷 사진"} · ${m.badge}`,
+  title: `${m.brand === "Studio Helper" ? m.model : `${m.brand} ${m.model}`}`,
+  sub: `${m.media === "video" ? "VIDEO" : m.media === "helper" ? "HELPER" : "PHOTO"} · ${m.badge}`,
   media: m.media,
   sourceType: m.sourceType,
   shaper: m.defaultShaper,
   diffuser: m.defaultDiffuser,
   role: m.role,
-  power: Math.min(260, Math.round(m.maxPower * 0.45)),
+  power: m.media === "helper" ? 75 : Math.min(260, Math.round(m.maxPower * 0.45)),
   kelvin: m.defaultKelvin,
   gel: "none",
   icon: m.icon,
@@ -3655,20 +3717,23 @@ export const BUILTIN_PRESETS = [
 ];
 
 /**
- * Computes real-time studio Key-to-Fill lighting contrast ratio (e.g. "2.8:1")
- * by integrating physical illuminance on left-cheek vs right-cheek normals.
+ * Computes real-time studio Key-to-Fill lighting contrast ratio (e.g. "3.0:1")
+ * calibrated to a Sekonic incident light meter pointed at left vs right 60° cheek planes,
+ * including Black V-Flat / Flag Negative Fill absorption!
  */
 export function computeLiveContrastRatio(state) {
-  const ambientBase = 0.06 + ((state.ambient ?? 14) / 100) * 0.38;
+  const ambientBase = 0.03 + ((state.ambient ?? 14) / 100) * 0.24;
   let leftLux = ambientBase;
   let rightLux = ambientBase;
+  let leftAbsorb = 1.0;
+  let rightAbsorb = 1.0;
 
   const soloId = state.soloLightId;
   const active = (state.lights || []).filter((l) => l.on && (!soloId || soloId === l.id));
 
-  // Left & Right 45-degree cheek normals
-  const nL = { x: -0.707, y: 0.1, z: 0.7 };
-  const nR = { x: 0.707, y: 0.1, z: 0.7 };
+  // Sekonic incident hemisphere cheek normals (±60° horizontal separation)
+  const nL = { x: -0.866, y: 0.08, z: 0.49 };
+  const nR = { x: 0.866, y: 0.08, z: 0.49 };
 
   for (const l of active) {
     if (l.role === "BG") continue;
@@ -3679,13 +3744,28 @@ export function computeLiveContrastRatio(state) {
     const lx = dx / dist;
     const ly = dy / dist;
     const lz = dz / dist;
+
+    // Negative Fill (Black V-Flat / Flag) absorbs bounce on the side it faces!
+    if (l.role === "FLAG" || l.shaper === "black_vflat") {
+      const prox = Math.max(0.15, Math.min(1.0, 1.8 / Math.max(0.6, dist)));
+      const strength = Math.min(0.72, (l.power / 100) * 0.55 * prox);
+      const faceL = Math.max(0, nL.x * lx + nL.z * lz);
+      const faceR = Math.max(0, nR.x * lx + nR.z * lz);
+      leftAbsorb *= 1 - faceL * strength;
+      rightAbsorb *= 1 - faceR * strength;
+      continue;
+    }
+
     if (lz < -0.25 && l.role === "RIM") continue;
 
     const shaper = SHAPER_SPECS[l.shaper] || SHAPER_SPECS.octabox;
     const diff = DIFFUSER_SPECS[l.diffuser] || DIFFUSER_SPECS.double_diffuser;
-    const wrap = 0.12 + Math.max(0.1, Math.min(1, shaper.penumbra + diff.penumbraAdd)) * 0.42;
-    const atten = 1 / (0.65 + 0.24 * dist * dist);
-    const flux = (l.power / 200) * shaper.efficiency * diff.intensityMul * atten;
+    const isBounce = l.shaper === "bounce_panel";
+    const wrap = isBounce
+      ? 0.32
+      : 0.04 + Math.max(0.05, Math.min(0.85, shaper.penumbra + diff.penumbraAdd)) * 0.18;
+    const atten = 1 / (0.55 + 0.28 * dist * dist);
+    const flux = (l.power / 180) * shaper.efficiency * diff.intensityMul * atten;
 
     const dL = Math.max(0, (nL.x * lx + nL.y * ly + nL.z * lz + wrap) / (1 + wrap));
     const dR = Math.max(0, (nR.x * lx + nR.y * ly + nR.z * lz + wrap) / (1 + wrap));
@@ -3693,8 +3773,11 @@ export function computeLiveContrastRatio(state) {
     rightLux += flux * dR;
   }
 
+  leftLux *= Math.max(0.22, leftAbsorb);
+  rightLux *= Math.max(0.22, rightAbsorb);
+
   const hi = Math.max(leftLux, rightLux);
-  const lo = Math.max(0.05, Math.min(leftLux, rightLux));
+  const lo = Math.max(0.04, Math.min(leftLux, rightLux));
   const raw = Math.min(12, Math.max(1, hi / lo));
   const rounded = raw >= 4 ? Math.round(raw * 2) / 2 : Math.round(raw * 10) / 10;
   const ratioStr = `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}:1`;

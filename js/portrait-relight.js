@@ -11,7 +11,7 @@ import {
   SHAPER_SPECS,
   getEffectiveLightColor,
   kelvinToRGB,
-} from "./presets.js?v=2.18";
+} from "./presets.js?v=2.19";
 
 // Calibrated anatomical landmarks for built-in 20s Korean studio model assets
 export const MODEL_LANDMARKS = {
@@ -62,6 +62,30 @@ export const MODEL_LANDMARKS = {
     chinY: 0.168,
     neckBotY: 0.212,
     yawBias: 0,
+  },
+  suit_female_34: {
+    faceCenter: { x: 0.485, y: 0.1 },
+    faceRx: 0.155,
+    faceRy: 0.062,
+    leftEye: { x: 0.408, y: 0.094 },
+    rightEye: { x: 0.548, y: 0.094 },
+    noseTip: { x: 0.472, y: 0.118 },
+    noseTop: { x: 0.476, y: 0.09 },
+    chinY: 0.16,
+    neckBotY: 0.205,
+    yawBias: -0.22,
+  },
+  suit_male_34: {
+    faceCenter: { x: 0.485, y: 0.105 },
+    faceRx: 0.155,
+    faceRy: 0.064,
+    leftEye: { x: 0.412, y: 0.098 },
+    rightEye: { x: 0.546, y: 0.098 },
+    noseTip: { x: 0.474, y: 0.124 },
+    noseTop: { x: 0.476, y: 0.094 },
+    chinY: 0.168,
+    neckBotY: 0.212,
+    yawBias: -0.22,
   },
 };
 
@@ -680,7 +704,8 @@ export function renderPhotorealisticPortraitPreview({
     const powerNorm = (l.power / 255) * shaper.efficiency * diff.intensityMul * atten;
 
     const isBgLight = l.role === "BG" || (l.z < -0.35 && Math.abs(l.yaw) > 135);
-    const isRimCapable = l.role === "RIM" || lz < 0.25;
+    const isFlag = l.role === "FLAG" || l.shaper === "black_vflat";
+    const isRimCapable = !isFlag && (l.role === "RIM" || lz < 0.25);
 
     return {
       l,
@@ -690,10 +715,12 @@ export function renderPhotorealisticPortraitPreview({
       lx,
       ly,
       lz,
+      dist,
       wrap,
-      powerNorm,
+      powerNorm: isFlag ? 0 : powerNorm,
       softness,
       isBgLight,
+      isFlag,
       isRimCapable,
     };
   });
@@ -953,10 +980,19 @@ export function renderPhotorealisticPortraitPreview({
           let specR = 0,
             specG = 0,
             specB = 0;
+          let negFillMul = 1.0;
 
           for (let i = 0; i < parsedLights.length; i++) {
             const pl = parsedLights[i];
             if (pl.isBgLight) continue;
+            if (pl.isFlag) {
+              // Black V-Flat / Flag absorbs ambient & side bounce on normals facing it!
+              const facing = Math.max(0, nx * pl.lx + ny * pl.ly * 0.4 + nz * pl.lz * 0.5);
+              const prox = Math.max(0.2, Math.min(1.0, 1.9 / Math.max(0.65, pl.dist)));
+              const absorb = Math.min(0.68, (pl.l.power / 100) * 0.58 * prox);
+              negFillMul *= 1 - facing * absorb;
+              continue;
+            }
 
             const ndotl = nx * pl.lx + ny * pl.ly + nz * pl.lz;
 
@@ -1028,11 +1064,12 @@ export function renderPhotorealisticPortraitPreview({
             }
           }
 
-          // Soft photographic highlight shoulder on subject lighting (prevents clipped chalky skin at f/4-f/5.6!)
+          // Apply Black V-Flat Negative Fill absorption + Soft photographic highlight shoulder
           const softCap = (v) => v / (1 + v * 0.28);
-          const pR = aR * softCap(litR) + specR * (0.28 + aR * 0.72);
-          const pG = aG * softCap(litG) + specG * (0.28 + aG * 0.72);
-          const pB = aB * softCap(litB) + specB * (0.28 + aB * 0.72);
+          const nf = Math.max(0.28, negFillMul);
+          const pR = aR * softCap(litR * nf) + specR * (0.28 + aR * 0.72);
+          const pG = aG * softCap(litG * nf) + specG * (0.28 + aG * 0.72);
+          const pB = aB * softCap(litB * nf) + specB * (0.28 + aB * 0.72);
 
           finalR = pR * alpha + finalR * (1 - alpha);
           finalG = pG * alpha + finalG * (1 - alpha);

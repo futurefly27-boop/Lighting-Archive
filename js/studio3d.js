@@ -13,7 +13,7 @@ import {
   SHAPER_SPECS,
   getEffectiveLightColor,
   kelvinToRGB,
-} from "./presets.js?v=2.18";
+} from "./presets.js?v=2.19";
 import {
   MODEL_LANDMARKS,
   buildPortraitRelightData,
@@ -22,7 +22,7 @@ import {
   mirrorLandmarksX,
   processPortraitCutout,
   renderPhotorealisticPortraitPreview,
-} from "./portrait-relight.js?v=2.18";
+} from "./portrait-relight.js?v=2.19";
 
 const MODEL_PATHS = {
   michelle: "./assets/models/Michelle.glb",
@@ -33,7 +33,9 @@ const MODEL_PATHS = {
   photo_front: "./assets/model-korean-female.png",
   photo_side_r: "./assets/model-korean-female-34.png",
   photo_suit_female: "./assets/model-korean-suit-female.png",
+  photo_suit_female_34: "./assets/model-korean-suit-female-34.png",
   photo_suit_male: "./assets/model-korean-suit-male.png",
+  photo_suit_male_34: "./assets/model-korean-suit-male-34.png",
 };
 
 export class Studio3DEngine {
@@ -146,13 +148,17 @@ export class Studio3DEngine {
     };
     this.modelMeta = { name: "3D 전신 여성 (Michelle)" };
 
-    // Hybrid Photorealistic Camera Preview Models (Casual, Suit Female, Suit Male, User Custom Cutout)
+    // Hybrid Photorealistic Camera Preview Models (Casual, Suit Female, Suit Male + 3/4 angles + User Custom Cutout)
     this.photoModels = {
       front: null,
       side_r: null,
       side_l: null,
       suit_female: null,
+      suit_female_r: null,
+      suit_female_l: null,
       suit_male: null,
+      suit_male_r: null,
+      suit_male_l: null,
       custom: null,
       customName: null,
     };
@@ -245,11 +251,13 @@ export class Studio3DEngine {
   // ================= HYBRID PHOTOREALISTIC MODEL LOADERS =================
   async _preloadPhotoModels() {
     try {
-      const [frontImg, sideImg, suitFImg, suitMImg] = await Promise.all([
+      const [frontImg, sideImg, suitFImg, suitF34Img, suitMImg, suitM34Img] = await Promise.all([
         loadImage(MODEL_PATHS.photo_front),
         loadImage(MODEL_PATHS.photo_side_r),
         loadImage(MODEL_PATHS.photo_suit_female),
+        loadImage(MODEL_PATHS.photo_suit_female_34),
         loadImage(MODEL_PATHS.photo_suit_male),
+        loadImage(MODEL_PATHS.photo_suit_male_34),
       ]);
 
       const frontCut = processPortraitCutout(frontImg, { removeBg: false, maxWidth: 520 });
@@ -257,10 +265,8 @@ export class Studio3DEngine {
 
       const sideRCut = processPortraitCutout(sideImg, { removeBg: false, maxWidth: 520 });
       this.photoModels.side_r = buildPortraitRelightData(sideRCut.canvas, MODEL_LANDMARKS.side_r);
-
-      const sideLCanvas = flipCanvasHorizontally(sideRCut.canvas);
       this.photoModels.side_l = buildPortraitRelightData(
-        sideLCanvas,
+        flipCanvasHorizontally(sideRCut.canvas),
         mirrorLandmarksX(MODEL_LANDMARKS.side_r)
       );
 
@@ -269,11 +275,29 @@ export class Studio3DEngine {
         suitFCut.canvas,
         MODEL_LANDMARKS.suit_female
       );
+      const suitF34Cut = processPortraitCutout(suitF34Img, { removeBg: false, maxWidth: 520 });
+      this.photoModels.suit_female_r = buildPortraitRelightData(
+        suitF34Cut.canvas,
+        MODEL_LANDMARKS.suit_female_34
+      );
+      this.photoModels.suit_female_l = buildPortraitRelightData(
+        flipCanvasHorizontally(suitF34Cut.canvas),
+        mirrorLandmarksX(MODEL_LANDMARKS.suit_female_34)
+      );
 
       const suitMCut = processPortraitCutout(suitMImg, { removeBg: false, maxWidth: 520 });
       this.photoModels.suit_male = buildPortraitRelightData(
         suitMCut.canvas,
         MODEL_LANDMARKS.suit_male
+      );
+      const suitM34Cut = processPortraitCutout(suitM34Img, { removeBg: false, maxWidth: 520 });
+      this.photoModels.suit_male_r = buildPortraitRelightData(
+        suitM34Cut.canvas,
+        MODEL_LANDMARKS.suit_male_34
+      );
+      this.photoModels.suit_male_l = buildPortraitRelightData(
+        flipCanvasHorizontally(suitM34Cut.canvas),
+        mirrorLandmarksX(MODEL_LANDMARKS.suit_male_34)
       );
 
       this.previewDirty = true;
@@ -284,11 +308,15 @@ export class Studio3DEngine {
 
   _getActivePhotoRelightData(angleMode = "eye", photoModelId = "casual_female") {
     if (this.photoModels.custom) return this.photoModels.custom;
-    if (photoModelId === "suit_female" && this.photoModels.suit_female) {
-      return this.photoModels.suit_female;
+    if (photoModelId === "suit_female") {
+      if (angleMode === "side_r" && this.photoModels.suit_female_r) return this.photoModels.suit_female_r;
+      if (angleMode === "side_l" && this.photoModels.suit_female_l) return this.photoModels.suit_female_l;
+      if (this.photoModels.suit_female) return this.photoModels.suit_female;
     }
-    if (photoModelId === "suit_male" && this.photoModels.suit_male) {
-      return this.photoModels.suit_male;
+    if (photoModelId === "suit_male") {
+      if (angleMode === "side_r" && this.photoModels.suit_male_r) return this.photoModels.suit_male_r;
+      if (angleMode === "side_l" && this.photoModels.suit_male_l) return this.photoModels.suit_male_l;
+      if (this.photoModels.suit_male) return this.photoModels.suit_male;
     }
     if (angleMode === "side_r" && this.photoModels.side_r) return this.photoModels.side_r;
     if (angleMode === "side_l" && this.photoModels.side_l) return this.photoModels.side_l;
@@ -1102,7 +1130,35 @@ export class Studio3DEngine {
     obj.headGroup.add(mountRing);
 
     const shaper = lightData.shaper;
-    if (shaper === "octabox" || shaper === "parabolic") {
+    if (shaper === "bounce_panel" || shaper === "black_vflat") {
+      // Remove lamp body/mount ring for studio helper boards (Reflector / Black V-Flat)
+      obj.headGroup.remove(lampBody);
+      obj.headGroup.remove(mountRing);
+      const isBlack = shaper === "black_vflat";
+      const bw = isBlack ? 0.92 : 0.78;
+      const bh = isBlack ? 1.55 : 1.08;
+      const frame = new THREE.Mesh(
+        new THREE.BoxGeometry(bw + 0.04, bh + 0.04, 0.035),
+        shellMat
+      );
+      frame.userData.lightId = lightData.id;
+      obj.headGroup.add(frame);
+
+      const panelMat = isBlack
+        ? new THREE.MeshStandardMaterial({ color: 0x0b0c10, roughness: 0.96, metalness: 0.02 })
+        : new THREE.MeshStandardMaterial({
+            color: 0xf4f6fa,
+            emissive: emitColor,
+            emissiveIntensity: lightData.on ? 0.35 : 0.02,
+            roughness: 0.32,
+            metalness: 0.25,
+          });
+      obj.faceMat = isBlack ? null : panelMat;
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), panelMat);
+      panel.position.z = 0.02;
+      panel.userData.lightId = lightData.id;
+      obj.headGroup.add(panel);
+    } else if (shaper === "octabox" || shaper === "parabolic") {
       const radius = shaper === "parabolic" ? 0.44 : 0.38;
       const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, 0.3, 8, 1, true), shellMat);
       cone.rotation.x = -Math.PI / 2;
@@ -1319,7 +1375,8 @@ export class Studio3DEngine {
       const aimWorld = headWorld.clone().add(dir.clone().multiplyScalar(3));
       obj.headGroup.lookAt(aimWorld);
 
-      const isLit = lightData.on && (!soloId || soloId === lightData.id);
+      const isFlag = lightData.role === "FLAG" || lightData.shaper === "black_vflat";
+      const isLit = !isFlag && lightData.on && (!soloId || soloId === lightData.id);
       const shaperSpec = SHAPER_SPECS[lightData.shaper] || SHAPER_SPECS.octabox;
       const diffSpec = DIFFUSER_SPECS[lightData.diffuser] || DIFFUSER_SPECS.double_diffuser;
 
@@ -1680,8 +1737,10 @@ export class Studio3DEngine {
 
       this._draggingLightId = lightId;
       this._didDragMove = false;
+      this._dragStartY = e.clientY;
+      this._dragInitialLightY = lightData.y;
       this.controls.enabled = false;
-      this.stageCanvas.style.cursor = "grabbing";
+      this.stageCanvas.style.cursor = e.shiftKey ? "ns-resize" : "grabbing";
       this.stageCanvas.setPointerCapture?.(e.pointerId);
 
       // Compute floor-plane grab offset so light never jumps on initial click
@@ -1702,6 +1761,27 @@ export class Studio3DEngine {
 
     this.stageCanvas.addEventListener("pointermove", (e) => {
       if (this._draggingLightId) {
+        const curLight = this.currentState?.lights?.find((l) => l.id === this._draggingLightId);
+        if (!curLight) return;
+
+        // Shift + Drag adjusts Stand Height (Y) smoothly!
+        if (e.shiftKey) {
+          this.stageCanvas.style.cursor = "ns-resize";
+          const dyPx = this._dragStartY - e.clientY;
+          const newY = Math.max(0.4, Math.min(3.4, this._dragInitialLightY + dyPx * 0.008));
+          this._didDragMove = true;
+          if (this.onMoveLight) {
+            this.onMoveLight(
+              this._draggingLightId,
+              curLight.x,
+              curLight.z,
+              Number(newY.toFixed(2))
+            );
+          }
+          return;
+        }
+
+        this.stageCanvas.style.cursor = "grabbing";
         updatePointer(e);
         this.raycaster.setFromCamera(this.pointer, this.orbitCamera);
         if (this.raycaster.ray.intersectPlane(this._dragPlane, this._dragHitPoint)) {
@@ -1712,7 +1792,8 @@ export class Studio3DEngine {
             this.onMoveLight(
               this._draggingLightId,
               Number(nx.toFixed(2)),
-              Number(nz.toFixed(2))
+              Number(nz.toFixed(2)),
+              curLight.y
             );
           }
         }
