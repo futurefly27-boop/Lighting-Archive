@@ -214,6 +214,39 @@ body {
   flex: 1 1 0;
 }
 
+.history-btns {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  gap: 2px;
+}
+
+.icon-btn {
+  width: 26px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background 0.14s, opacity 0.14s;
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  color: var(--accent);
+}
+.icon-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
 .media-switcher {
   display: inline-flex;
   flex-shrink: 0;
@@ -836,6 +869,28 @@ input[type="range"] {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.photo-model-select {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+}
+.photo-model-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.photo-model-select:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .photo-upload-chip {

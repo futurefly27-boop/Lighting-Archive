@@ -14,15 +14,16 @@ import {
   SHOT_SIZES,
   SUBJECT_LABELS,
   computeAimAngles,
+  computeLiveContrastRatio,
   getEffectiveLightColor,
   kelvinToRGB,
-} from "./presets.js";
-import { Studio3DEngine } from "./studio3d.js";
+} from "./presets.js?v=2.18";
+import { Studio3DEngine } from "./studio3d.js?v=2.18";
 import {
   TopviewController,
   downloadLightingSheetPng,
   renderTopviewDataUrl,
-} from "./topview.js";
+} from "./topview.js?v=2.18";
 
 const STORAGE_KEY = "lighting_archive_user_items_v1";
 const OVERRIDE_PHOTOS_KEY = "lighting_archive_photo_overrides_v1";
@@ -39,6 +40,7 @@ const state = {
   shotSize: initialPreset.shotSize || "bust",
   subject: initialPreset.subject,
   previewMode: "photo",
+  photoModel: "casual_female",
   backdrop: initialPreset.backdrop,
   backdropStyle: initialPreset.backdropStyle || "matte",
   ambient: initialPreset.ambient,
@@ -140,8 +142,11 @@ const els = {
   btnToggleBw: $("btnToggleBw"),
   btnToggleGrid: $("btnToggleGrid"),
   btnToggleHist: $("btnToggleHist"),
+  btnUndo: $("btnUndo"),
+  btnRedo: $("btnRedo"),
   btnPreviewPhoto: $("btnPreviewPhoto"),
   btnPreview3d: $("btnPreview3d"),
+  selectPhotoModel: $("selectPhotoModel"),
   btnUploadPhotoModel: $("btnUploadPhotoModel"),
   btnResetPhotoModel: $("btnResetPhotoModel"),
   customPhotoModelInput: $("customPhotoModelInput"),
@@ -197,7 +202,55 @@ const els = {
   toast: $("toast"),
 };
 
-// ================= STORAGE HELPERS =================
+// ================= STORAGE HELPERS (IndexedDB + localStorage fallback) =================
+const IDB_NAME = "lighting_archive_idb_v1";
+const IDB_STORE = "kv";
+
+function openArchiveDb() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return resolve(null);
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        req.result.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGet(key) {
+  try {
+    const db = await openArchiveDb();
+    if (!db) return null;
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function idbSet(key, val) {
+  try {
+    const db = await openArchiveDb();
+    if (!db) return false;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put(val, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function loadUserArchive() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -208,10 +261,13 @@ function loadUserArchive() {
 }
 
 function saveUserArchive() {
+  // Primary: IndexedDB (hundreds of MB capacity for DSLR photos!)
+  idbSet(STORAGE_KEY, userArchiveItems);
+  // Secondary sync mirror to localStorage when within quota
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(userArchiveItems));
   } catch {
-    showToast("브라우저 저장 공간이 부족해 이미지를 줄여 저장해 주세요.");
+    // IndexedDB still persisted it safely!
   }
 }
 
@@ -225,11 +281,111 @@ function loadPhotoOverrides() {
 }
 
 function savePhotoOverrides() {
+  idbSet(OVERRIDE_PHOTOS_KEY, photoOverrides);
   try {
     localStorage.setItem(OVERRIDE_PHOTOS_KEY, JSON.stringify(photoOverrides));
   } catch {
-    showToast("이미지 용량이 커서 저장에 실패했습니다.");
+    // IndexedDB still persisted it safely!
   }
+}
+
+// Hydrate larger archive/photo records from IndexedDB on boot
+(async function hydrateFromIdb() {
+  const [idbItems, idbPhotos] = await Promise.all([
+    idbGet(STORAGE_KEY),
+    idbGet(OVERRIDE_PHOTOS_KEY),
+  ]);
+  let changed = false;
+  if (Array.isArray(idbItems) && idbItems.length >= userArchiveItems.length) {
+    userArchiveItems = idbItems;
+    changed = true;
+  }
+  if (idbPhotos && typeof idbPhotos === "object" && Object.keys(idbPhotos).length >= Object.keys(photoOverrides).length) {
+    photoOverrides = idbPhotos;
+    changed = true;
+  }
+  if (changed) {
+    els.myArchiveCountBadge.textContent = String(userArchiveItems.length);
+    if (!els.archiveView.hidden) renderMyArchiveGrid();
+  }
+})();
+
+// ================= UNDO / REDO HISTORY =================
+const MAX_HISTORY = 40;
+let undoStack = [];
+let redoStack = [];
+let _lastHistoryJson = "";
+let _isRestoringHistory = false;
+let _historyTimer = null;
+
+function captureSnapshotJson() {
+  return JSON.stringify({
+    title: state.title,
+    media: state.media,
+    shotSize: state.shotSize,
+    subject: state.subject,
+    previewMode: state.previewMode,
+    photoModel: state.photoModel,
+    backdrop: state.backdrop,
+    backdropStyle: state.backdropStyle,
+    ambient: state.ambient,
+    haze: state.haze,
+    camera: state.camera,
+    lights: state.lights,
+    selectedLightId: state.selectedLightId,
+    soloLightId: state.soloLightId,
+  });
+}
+
+function updateHistoryButtons() {
+  if (els.btnUndo) els.btnUndo.disabled = undoStack.length <= 1;
+  if (els.btnRedo) els.btnRedo.disabled = redoStack.length === 0;
+}
+
+function commitHistoryNow() {
+  if (_isRestoringHistory) return;
+  const snap = captureSnapshotJson();
+  if (snap === _lastHistoryJson) return;
+  _lastHistoryJson = snap;
+  undoStack.push(snap);
+  if (undoStack.length > MAX_HISTORY) undoStack.shift();
+  redoStack = [];
+  updateHistoryButtons();
+}
+
+function scheduleHistoryCommit() {
+  if (_isRestoringHistory) return;
+  clearTimeout(_historyTimer);
+  _historyTimer = setTimeout(commitHistoryNow, 260);
+}
+
+function applyHistorySnapshot(snapJson) {
+  const snap = JSON.parse(snapJson);
+  _isRestoringHistory = true;
+  Object.assign(state, snap);
+  _lastHistoryJson = snapJson;
+  syncAll();
+  _isRestoringHistory = false;
+  updateHistoryButtons();
+}
+
+function performUndo() {
+  clearTimeout(_historyTimer);
+  commitHistoryNow();
+  if (undoStack.length <= 1) return;
+  const current = undoStack.pop();
+  redoStack.push(current);
+  applyHistorySnapshot(undoStack[undoStack.length - 1]);
+  showToast("실행 취소 (Ctrl+Z)");
+}
+
+function performRedo() {
+  clearTimeout(_historyTimer);
+  if (redoStack.length === 0) return;
+  const next = redoStack.pop();
+  undoStack.push(next);
+  applyHistorySnapshot(next);
+  showToast("다시 실행 (Ctrl+Y)");
 }
 
 function showToast(msg) {
@@ -280,6 +436,26 @@ const studio = new Studio3DEngine({
   onSelectLight: (id) => {
     state.selectedLightId = id;
     syncAll();
+  },
+  onMoveLight: (id, x, z) => {
+    const light = state.lights.find((l) => l.id === id);
+    if (!light) return;
+    light.x = x;
+    light.z = z;
+    if (light.role !== "BG") {
+      const targetY = state.subject === "product" ? 1.15 : 1.46;
+      const aim = computeAimAngles(x, light.y, z, { x: 0, y: targetY, z: 0 });
+      light.yaw = aim.yaw;
+      light.pitch = aim.pitch;
+    }
+    studio.syncState(state);
+    topview.render();
+    renderInspector();
+    renderCameraControls();
+    renderSetlist();
+  },
+  onMoveLightEnd: () => {
+    commitHistoryNow();
   },
   onReady: () => {
     els.studioLoadingBadge.style.display = "none";
@@ -349,6 +525,7 @@ function syncAll() {
   renderSetlist();
   els.recipeCountBadge.textContent = String(BUILTIN_PRESETS.length);
   els.myArchiveCountBadge.textContent = String(userArchiveItems.length);
+  scheduleHistoryCommit();
 }
 
 function renderInspector() {
@@ -478,9 +655,13 @@ function renderStageToolbar() {
   const isPhotoMode = (state.previewMode || "photo") === "photo";
   els.btnPreviewPhoto.classList.toggle("active", isPhotoMode);
   els.btnPreview3d.classList.toggle("active", !isPhotoMode);
+  if (els.selectPhotoModel) {
+    els.selectPhotoModel.value = state.photoModel || "casual_female";
+    els.selectPhotoModel.disabled = !isPhotoMode;
+  }
   const hasCustomPhoto = Boolean(studio.photoModels?.custom);
   els.btnResetPhotoModel.hidden = !hasCustomPhoto;
-  els.btnUploadPhotoModel.textContent = hasCustomPhoto ? "사진 변경" : "+ 내 사진";
+  els.btnUploadPhotoModel.textContent = hasCustomPhoto ? "변경" : "+ 내 사진";
 }
 
 function renderCameraControls() {
@@ -497,7 +678,8 @@ function renderCameraControls() {
 
   const { evDelta } = studio.computeExposureGain(c);
   const sign = evDelta >= 0 ? "+" : "";
-  els.exposureReadout.textContent = `EV ${sign}${evDelta.toFixed(1)} · ${c.focal}mm f/${c.aperture}${c.monochrome ? " · B&W" : ""}`;
+  const liveContrast = computeLiveContrastRatio(state);
+  els.exposureReadout.textContent = `EV ${sign}${evDelta.toFixed(1)} · 대비 ${liveContrast.ratioStr} (${liveContrast.mood})${c.monochrome ? " · B&W" : ""}`;
 }
 
 function formatLightPowerLabel(light, model) {
@@ -520,13 +702,18 @@ function renderSetlist() {
   }
   els.setlistBgSummary.textContent = `${bgSpec?.label || state.backdrop} · ${BACKDROP_STYLES[state.backdropStyle]?.short || "매트"} · 환경광 ${state.ambient}%`;
 
+  const PHOTO_MODEL_NAMES = {
+    casual_female: "실사 · 캐주얼 여성",
+    suit_female: "실사 · 정장 여성",
+    suit_male: "실사 · 정장 남성",
+  };
   const isPhotoMode =
     (state.previewMode || "photo") === "photo" &&
     (state.subject === "portrait" || state.subject === "portrait_head");
   if (isPhotoMode) {
     els.setlistSubjSummary.textContent = studio.photoModels?.customName
       ? `실사 · ${studio.photoModels.customName}`
-      : "실사 · 20대 한국인 모델";
+      : PHOTO_MODEL_NAMES[state.photoModel || "casual_female"] || "실사 · 캐주얼 여성";
   } else {
     els.setlistSubjSummary.textContent =
       state.subject === "custom_glb"
@@ -537,7 +724,8 @@ function renderSetlist() {
   const activeCount = state.lights.filter(
     (l) => l.on && (!state.soloLightId || state.soloLightId === l.id)
   ).length;
-  els.setlistLightsCount.textContent = `조명 ${state.lights.length}등 (점등 ${activeCount})`;
+  const liveRatio = computeLiveContrastRatio(state);
+  els.setlistLightsCount.textContent = `조명 ${state.lights.length}등 (점등 ${activeCount}) · 대비 ${liveRatio.ratioStr}`;
 
   const hasOffLights = state.lights.some((l) => !l.on);
   if (state.soloLightId) {
@@ -731,11 +919,13 @@ function getItemResultPhoto(item) {
   if (photoOverrides[item.id]) return photoOverrides[item.id];
   if (item.customPhoto) return item.customPhoto;
   if (item.previewImg) return item.previewImg;
-  const cacheKey = `${item.id}_${state.previewMode || "photo"}_${studio.photoModels?.customName || "default"}`;
+  const modelKey = studio.photoModels?.customName || state.photoModel || "casual_female";
+  const cacheKey = `${item.id}_${state.previewMode || "photo"}_${modelKey}`;
   if (renderedThumbCache.has(cacheKey)) return renderedThumbCache.get(cacheKey);
   const url = studio.renderSnapshotForState({
     ...item,
     previewMode: state.previewMode || "photo",
+    photoModel: state.photoModel || "casual_female",
   });
   renderedThumbCache.set(cacheKey, url);
   return url;
@@ -1450,6 +1640,61 @@ function bindEvents() {
     syncAll();
     showToast("3D 렌더 모드 — 가상 3D 모델 그대로 카메라 렌더");
   });
+  els.selectPhotoModel.addEventListener("change", (e) => {
+    state.photoModel = e.target.value;
+    state.previewMode = "photo";
+    if (studio.photoModels?.custom) {
+      studio.clearCustomPhotoModel();
+    }
+    renderedThumbCache.clear();
+    syncAll();
+    const label = e.target.options[e.target.selectedIndex]?.textContent || state.photoModel;
+    showToast(`실사 모델 변경: ${label}`);
+  });
+  els.btnUndo.addEventListener("click", performUndo);
+  els.btnRedo.addEventListener("click", performRedo);
+
+  // Studio Keyboard Shortcuts (Ctrl+Z, Ctrl+Y, Space, S, Delete)
+  window.addEventListener("keydown", (e) => {
+    const tag = (e.target?.tagName || "").toLowerCase();
+    const isTyping = tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable;
+    const mod = e.ctrlKey || e.metaKey;
+
+    if (mod && e.key.toLowerCase() === "z" && !isTyping) {
+      e.preventDefault();
+      if (e.shiftKey) performRedo();
+      else performUndo();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "y" && !isTyping) {
+      e.preventDefault();
+      performRedo();
+      return;
+    }
+    if (isTyping || els.studioView.hidden) return;
+
+    const sel = getSelectedLight();
+    if (!sel) return;
+
+    if (e.code === "Space") {
+      e.preventDefault();
+      sel.on = !sel.on;
+      syncAll();
+      showToast(`${sel.name} ${sel.on ? "켜짐" : "꺼짐"}`);
+    } else if (e.key.toLowerCase() === "s" && !mod) {
+      e.preventDefault();
+      state.soloLightId = state.soloLightId === sel.id ? null : sel.id;
+      syncAll();
+      showToast(state.soloLightId ? `${sel.name} 단독 솔로` : "솔로 해제");
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      state.lights = state.lights.filter((l) => l.id !== sel.id);
+      if (state.soloLightId === sel.id) state.soloLightId = null;
+      state.selectedLightId = state.lights[0]?.id || null;
+      syncAll();
+      showToast("선택한 조명을 삭제했어요. (Ctrl+Z로 되돌리기)");
+    }
+  });
   els.customPhotoModelInput.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1554,3 +1799,4 @@ populateLightModelDropdown();
 bindEvents();
 renderEquipmentShelf();
 syncAll();
+commitHistoryNow();

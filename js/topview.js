@@ -11,7 +11,7 @@ import {
   SHOT_SIZES,
   computeAimAngles,
   getEffectiveLightColor,
-} from "./presets.js";
+} from "./presets.js?v=2.18";
 
 const WORLD_X_RANGE = 4.4;
 const WORLD_Z_MIN = -2.8;

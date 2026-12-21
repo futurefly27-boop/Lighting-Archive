@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Lighting-Archive — 3D Studio Lighting Simulator &amp; Recipe Book</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1015'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23eab308'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=2.17" />
+  <link rel="stylesheet" href="./styles.css?v=2.18" />
   <script type="importmap">
     {
       "imports": {
@@ -43,6 +43,14 @@
     </nav>
 
     <div class="topbar-right">
+      <div class="history-btns" role="group" aria-label="실행 취소 및 다시 실행">
+        <button id="btnUndo" class="icon-btn" type="button" title="실행 취소 (Ctrl+Z)" disabled>
+          <svg class="ic-sm" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+        </button>
+        <button id="btnRedo" class="icon-btn" type="button" title="다시 실행 (Ctrl+Y)" disabled>
+          <svg class="ic-sm" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+        </button>
+      </div>
       <div class="media-switcher" role="group" aria-label="사진 또는 영상 촬영 모드">
         <button class="media-btn" data-media="photo" type="button" title="스트로보/순간광 기반 스틸 사진 모드">
           <svg class="ic-sm" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
@@ -266,7 +274,7 @@
           <canvas id="studio3dCanvas"></canvas>
           <div id="studioLoadingBadge" class="stage-loading">3D 스튜디오 불러오는 중...</div>
           <div class="stage-hint">
-            좌드래그: 회전 · 휠: 줌 · 우드래그: 이동 · 우측 <strong>TOPVIEW</strong>에서 조명·카메라 배치
+            조명 드래그: <strong>3D 이동</strong> · 빈공간: 회전 · 휠: 줌 · 단축키: <strong>Ctrl+Z</strong> / <strong>Space</strong> / <strong>S</strong> / <strong>Del</strong>
           </div>
         </div>
       </section>
@@ -345,14 +353,19 @@
         <div class="preview-wrap">
           <div class="preview-mode-bar">
             <div class="preview-mode-toggle" role="group" aria-label="프리뷰 렌더 모드">
-              <button id="btnPreviewPhoto" class="mode-pill active" type="button" title="3D 스튜디오 조명·배경 + 실사 한국인 모델 하이브리드 프리뷰">실사 프리뷰</button>
-              <button id="btnPreview3d" class="mode-pill" type="button" title="3D 가상 모델 카메라 렌더">3D 렌더</button>
+              <button id="btnPreviewPhoto" class="mode-pill active" type="button" title="3D 스튜디오 조명·배경 + 실사 한국인 모델 하이브리드 프리뷰">실사</button>
+              <button id="btnPreview3d" class="mode-pill" type="button" title="3D 가상 모델 카메라 렌더">3D</button>
             </div>
+            <select id="selectPhotoModel" class="photo-model-select" title="실사 프리뷰 모델 선택">
+              <option value="casual_female" selected>캐주얼 여성</option>
+              <option value="suit_female">정장 여성</option>
+              <option value="suit_male">정장 남성</option>
+            </select>
             <div class="preview-photo-actions">
               <label for="customPhotoModelInput" id="btnUploadPhotoModel" class="photo-upload-chip" title="배경 빠진 증명사진·누끼 PNG를 올리면 내 얼굴로 모든 조명을 미리 볼 수 있어요">
                 + 내 사진
               </label>
-              <button id="btnResetPhotoModel" class="photo-reset-chip" type="button" title="기본 스튜디오 모델로 복귀" hidden>기본 ×</button>
+              <button id="btnResetPhotoModel" class="photo-reset-chip" type="button" title="기본 스튜디오 모델로 복귀" hidden>×</button>
               <input id="customPhotoModelInput" type="file" accept="image/*" hidden />
             </div>
           </div>
@@ -628,6 +641,6 @@
   <!-- Toast notification -->
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="./js/app.js?v=2.17"></script>
+  <script type="module" src="./js/app.js?v=2.18b"></script>
 </body>
 </html>

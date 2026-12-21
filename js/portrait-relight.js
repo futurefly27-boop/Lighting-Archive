@@ -11,7 +11,7 @@ import {
   SHAPER_SPECS,
   getEffectiveLightColor,
   kelvinToRGB,
-} from "./presets.js";
+} from "./presets.js?v=2.18";
 
 // Calibrated anatomical landmarks for built-in 20s Korean studio model assets
 export const MODEL_LANDMARKS = {
@@ -38,6 +38,30 @@ export const MODEL_LANDMARKS = {
     chinY: 0.16,
     neckBotY: 0.205,
     yawBias: -0.22,
+  },
+  suit_female: {
+    faceCenter: { x: 0.502, y: 0.1 },
+    faceRx: 0.155,
+    faceRy: 0.062,
+    leftEye: { x: 0.432, y: 0.094 },
+    rightEye: { x: 0.568, y: 0.094 },
+    noseTip: { x: 0.502, y: 0.118 },
+    noseTop: { x: 0.502, y: 0.09 },
+    chinY: 0.16,
+    neckBotY: 0.205,
+    yawBias: 0,
+  },
+  suit_male: {
+    faceCenter: { x: 0.502, y: 0.105 },
+    faceRx: 0.15,
+    faceRy: 0.064,
+    leftEye: { x: 0.438, y: 0.098 },
+    rightEye: { x: 0.566, y: 0.098 },
+    noseTip: { x: 0.502, y: 0.124 },
+    noseTop: { x: 0.502, y: 0.094 },
+    chinY: 0.168,
+    neckBotY: 0.212,
+    yawBias: 0,
   },
 };
 

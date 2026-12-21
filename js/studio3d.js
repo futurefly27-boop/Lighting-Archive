@@ -13,7 +13,7 @@ import {
   SHAPER_SPECS,
   getEffectiveLightColor,
   kelvinToRGB,
-} from "./presets.js";
+} from "./presets.js?v=2.18";
 import {
   MODEL_LANDMARKS,
   buildPortraitRelightData,
@@ -22,7 +22,7 @@ import {
   mirrorLandmarksX,
   processPortraitCutout,
   renderPhotorealisticPortraitPreview,
-} from "./portrait-relight.js";
+} from "./portrait-relight.js?v=2.18";
 
 const MODEL_PATHS = {
   michelle: "./assets/models/Michelle.glb",
@@ -32,6 +32,8 @@ const MODEL_PATHS = {
   lee_spec: "./assets/models/LeePerrySmith/Map-SPEC.jpg",
   photo_front: "./assets/model-korean-female.png",
   photo_side_r: "./assets/model-korean-female-34.png",
+  photo_suit_female: "./assets/model-korean-suit-female.png",
+  photo_suit_male: "./assets/model-korean-suit-male.png",
 };
 
 export class Studio3DEngine {
@@ -40,6 +42,8 @@ export class Studio3DEngine {
     previewCanvas,
     histogramCanvas,
     onSelectLight,
+    onMoveLight,
+    onMoveLightEnd,
     onReady,
   }) {
     this.stageCanvas = stageCanvas;
@@ -48,6 +52,8 @@ export class Studio3DEngine {
     this.histogramCanvas = histogramCanvas;
     this.histCtx = histogramCanvas.getContext("2d");
     this.onSelectLight = onSelectLight;
+    this.onMoveLight = onMoveLight;
+    this.onMoveLightEnd = onMoveLightEnd;
     this.onReady = onReady;
 
     this.scene = new THREE.Scene();
@@ -140,11 +146,13 @@ export class Studio3DEngine {
     };
     this.modelMeta = { name: "3D 전신 여성 (Michelle)" };
 
-    // Hybrid Photorealistic Camera Preview Models (Front, Right 3/4, Left 3/4, User Custom Cutout)
+    // Hybrid Photorealistic Camera Preview Models (Casual, Suit Female, Suit Male, User Custom Cutout)
     this.photoModels = {
       front: null,
       side_r: null,
       side_l: null,
+      suit_female: null,
+      suit_male: null,
       custom: null,
       customName: null,
     };
@@ -237,9 +245,11 @@ export class Studio3DEngine {
   // ================= HYBRID PHOTOREALISTIC MODEL LOADERS =================
   async _preloadPhotoModels() {
     try {
-      const [frontImg, sideImg] = await Promise.all([
+      const [frontImg, sideImg, suitFImg, suitMImg] = await Promise.all([
         loadImage(MODEL_PATHS.photo_front),
         loadImage(MODEL_PATHS.photo_side_r),
+        loadImage(MODEL_PATHS.photo_suit_female),
+        loadImage(MODEL_PATHS.photo_suit_male),
       ]);
 
       const frontCut = processPortraitCutout(frontImg, { removeBg: false, maxWidth: 520 });
@@ -254,14 +264,32 @@ export class Studio3DEngine {
         mirrorLandmarksX(MODEL_LANDMARKS.side_r)
       );
 
+      const suitFCut = processPortraitCutout(suitFImg, { removeBg: false, maxWidth: 520 });
+      this.photoModels.suit_female = buildPortraitRelightData(
+        suitFCut.canvas,
+        MODEL_LANDMARKS.suit_female
+      );
+
+      const suitMCut = processPortraitCutout(suitMImg, { removeBg: false, maxWidth: 520 });
+      this.photoModels.suit_male = buildPortraitRelightData(
+        suitMCut.canvas,
+        MODEL_LANDMARKS.suit_male
+      );
+
       this.previewDirty = true;
     } catch (err) {
       console.warn("Photorealistic preview model preload failed:", err);
     }
   }
 
-  _getActivePhotoRelightData(angleMode = "eye") {
+  _getActivePhotoRelightData(angleMode = "eye", photoModelId = "casual_female") {
     if (this.photoModels.custom) return this.photoModels.custom;
+    if (photoModelId === "suit_female" && this.photoModels.suit_female) {
+      return this.photoModels.suit_female;
+    }
+    if (photoModelId === "suit_male" && this.photoModels.suit_male) {
+      return this.photoModels.suit_male;
+    }
     if (angleMode === "side_r" && this.photoModels.side_r) return this.photoModels.side_r;
     if (angleMode === "side_l" && this.photoModels.side_l) return this.photoModels.side_l;
     return this.photoModels.front;
@@ -1398,7 +1426,7 @@ export class Studio3DEngine {
       this.currentState.subject === "portrait" || this.currentState.subject === "portrait_head";
     const relightData =
       previewMode === "photo" && isHumanSubject
-        ? this._getActivePhotoRelightData(cam.angle || "eye")
+        ? this._getActivePhotoRelightData(cam.angle || "eye", this.currentState.photoModel || "casual_female")
         : null;
 
     const prevEnv = this.scene.environmentIntensity;
@@ -1618,31 +1646,101 @@ export class Studio3DEngine {
   _setupEvents() {
     window.addEventListener("resize", () => this.resize());
 
-    this.stageCanvas.addEventListener("pointerdown", (e) => {
-      this._pointerDownPos = { x: e.clientX, y: e.clientY };
-    });
+    this._dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    this._dragHitPoint = new THREE.Vector3();
+    this._dragOffset = new THREE.Vector3();
+    this._draggingLightId = null;
+    this._didDragMove = false;
 
-    this.stageCanvas.addEventListener("pointerup", (e) => {
-      const dist = Math.hypot(
-        e.clientX - this._pointerDownPos.x,
-        e.clientY - this._pointerDownPos.y
-      );
-      if (dist > 5) return;
-
+    const updatePointer = (e) => {
       const rect = this.stageCanvas.getBoundingClientRect();
       this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    };
 
+    const pickLightId = (e) => {
+      updatePointer(e);
       this.raycaster.setFromCamera(this.pointer, this.orbitCamera);
       const hits = this.raycaster.intersectObjects(this.lightsGroup.children, true);
-      if (hits.length > 0) {
-        let obj = hits[0].object;
-        while (obj && !obj.userData.lightId) obj = obj.parent;
-        if (obj?.userData?.lightId && this.onSelectLight) {
-          this.onSelectLight(obj.userData.lightId);
-        }
+      if (hits.length === 0) return null;
+      let obj = hits[0].object;
+      while (obj && !obj.userData.lightId) obj = obj.parent;
+      return obj?.userData?.lightId || null;
+    };
+
+    this.stageCanvas.addEventListener("pointerdown", (e) => {
+      this._pointerDownPos = { x: e.clientX, y: e.clientY };
+      if (e.button !== 0) return;
+
+      const lightId = pickLightId(e);
+      if (!lightId) return;
+
+      const lightData = this.currentState?.lights?.find((l) => l.id === lightId);
+      if (!lightData) return;
+
+      this._draggingLightId = lightId;
+      this._didDragMove = false;
+      this.controls.enabled = false;
+      this.stageCanvas.style.cursor = "grabbing";
+      this.stageCanvas.setPointerCapture?.(e.pointerId);
+
+      // Compute floor-plane grab offset so light never jumps on initial click
+      if (this.raycaster.ray.intersectPlane(this._dragPlane, this._dragHitPoint)) {
+        this._dragOffset.set(
+          lightData.x - this._dragHitPoint.x,
+          0,
+          lightData.z - this._dragHitPoint.z
+        );
+      } else {
+        this._dragOffset.set(0, 0, 0);
+      }
+
+      if (this.onSelectLight) {
+        this.onSelectLight(lightId);
       }
     });
+
+    this.stageCanvas.addEventListener("pointermove", (e) => {
+      if (this._draggingLightId) {
+        updatePointer(e);
+        this.raycaster.setFromCamera(this.pointer, this.orbitCamera);
+        if (this.raycaster.ray.intersectPlane(this._dragPlane, this._dragHitPoint)) {
+          const nx = Math.max(-3.8, Math.min(3.8, this._dragHitPoint.x + this._dragOffset.x));
+          const nz = Math.max(-3.5, Math.min(3.8, this._dragHitPoint.z + this._dragOffset.z));
+          this._didDragMove = true;
+          if (this.onMoveLight) {
+            this.onMoveLight(
+              this._draggingLightId,
+              Number(nx.toFixed(2)),
+              Number(nz.toFixed(2))
+            );
+          }
+        }
+        return;
+      }
+
+      // Hover cursor affordance over 3D lights
+      const hovered = pickLightId(e);
+      this.stageCanvas.style.cursor = hovered ? "grab" : "";
+    });
+
+    const endDrag = (e) => {
+      if (!this._draggingLightId) return;
+      const moved = this._didDragMove;
+      this._draggingLightId = null;
+      this._didDragMove = false;
+      this.controls.enabled = true;
+      this.stageCanvas.style.cursor = "";
+      try {
+        this.stageCanvas.releasePointerCapture?.(e.pointerId);
+      } catch (_) {}
+      if (moved && this.onMoveLightEnd) {
+        this.onMoveLightEnd();
+      }
+    };
+
+    this.stageCanvas.addEventListener("pointerup", endDrag);
+    this.stageCanvas.addEventListener("pointercancel", endDrag);
   }
 
   resize() {

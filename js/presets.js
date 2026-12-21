@@ -3653,3 +3653,60 @@ export const BUILTIN_PRESETS = [
     ],
   },
 ];
+
+/**
+ * Computes real-time studio Key-to-Fill lighting contrast ratio (e.g. "2.8:1")
+ * by integrating physical illuminance on left-cheek vs right-cheek normals.
+ */
+export function computeLiveContrastRatio(state) {
+  const ambientBase = 0.06 + ((state.ambient ?? 14) / 100) * 0.38;
+  let leftLux = ambientBase;
+  let rightLux = ambientBase;
+
+  const soloId = state.soloLightId;
+  const active = (state.lights || []).filter((l) => l.on && (!soloId || soloId === l.id));
+
+  // Left & Right 45-degree cheek normals
+  const nL = { x: -0.707, y: 0.1, z: 0.7 };
+  const nR = { x: 0.707, y: 0.1, z: 0.7 };
+
+  for (const l of active) {
+    if (l.role === "BG") continue;
+    const dx = l.x;
+    const dy = l.y - 1.46;
+    const dz = l.z;
+    const dist = Math.hypot(dx, dy, dz) || 1;
+    const lx = dx / dist;
+    const ly = dy / dist;
+    const lz = dz / dist;
+    if (lz < -0.25 && l.role === "RIM") continue;
+
+    const shaper = SHAPER_SPECS[l.shaper] || SHAPER_SPECS.octabox;
+    const diff = DIFFUSER_SPECS[l.diffuser] || DIFFUSER_SPECS.double_diffuser;
+    const wrap = 0.12 + Math.max(0.1, Math.min(1, shaper.penumbra + diff.penumbraAdd)) * 0.42;
+    const atten = 1 / (0.65 + 0.24 * dist * dist);
+    const flux = (l.power / 200) * shaper.efficiency * diff.intensityMul * atten;
+
+    const dL = Math.max(0, (nL.x * lx + nL.y * ly + nL.z * lz + wrap) / (1 + wrap));
+    const dR = Math.max(0, (nR.x * lx + nR.y * ly + nR.z * lz + wrap) / (1 + wrap));
+    leftLux += flux * dL;
+    rightLux += flux * dR;
+  }
+
+  const hi = Math.max(leftLux, rightLux);
+  const lo = Math.max(0.05, Math.min(leftLux, rightLux));
+  const raw = Math.min(12, Math.max(1, hi / lo));
+  const rounded = raw >= 4 ? Math.round(raw * 2) / 2 : Math.round(raw * 10) / 10;
+  const ratioStr = `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}:1`;
+  const mood =
+    raw < 1.6
+      ? "플랫"
+      : raw < 2.6
+      ? "소프트"
+      : raw < 4.2
+      ? "입체"
+      : raw < 6.5
+      ? "드라마틱"
+      : "하이콘";
+  return { ratio: raw, ratioStr, mood };
+}
