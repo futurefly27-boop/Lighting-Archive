@@ -451,32 +451,32 @@
 
   <!-- ================= RECIPE ENCYCLOPEDIA VIEW ================= -->
   <section id="recipesView" class="library-view" hidden>
-    <div class="library-header">
-      <div>
-        <div class="eyebrow">CURATED STUDIO LIGHTING RECIPES</div>
-        <h1>스튜디오 조명 레시피 도감</h1>
-        <p class="library-subtitle">
-          킬링보이스·컬러스 쇼·스튜디오 춤·유퀴즈부터 인터뷰·프로필·룩북까지, 검증된 조명 공식을 탑뷰 각도·대비비와 함께 비교하고 3D 스튜디오로 바로 불러오세요.
-        </p>
+    <div class="library-header compact">
+      <div class="library-title-group">
+        <h1>조명 레시피 도감</h1>
+        <span class="library-count-pill">36개 세팅</span>
+        <span class="library-inline-desc">실사 결과물과 탑뷰 배치도를 비교하고 3D 스튜디오로 바로 불러오세요.</span>
       </div>
-      <div class="collection-tabs" id="collectionTabs">
-        <button class="coll-tab active" data-collection="all" type="button">전체 36</button>
-        <button class="coll-tab" data-collection="profile_image" type="button">프로필 · 이미지 사진 6</button>
-        <button class="coll-tab" data-collection="photo_pro" type="button">프로 사진 화보 · 상업 8</button>
-        <button class="coll-tab" data-collection="korean_hit" type="button">인기 콘텐츠 · 영상</button>
-        <button class="coll-tab" data-collection="interview" type="button">인터뷰 · 유튜브</button>
-        <button class="coll-tab" data-collection="portrait" type="button">인물 · 룩북 기본</button>
-        <button class="coll-tab" data-collection="cinema_prod" type="button">시네마 · MV · 제품</button>
+      <div class="library-search-wrap">
+        <input id="recipeSearch" class="search-input" type="search" placeholder="레시피, 장비, 분위기 검색..." />
       </div>
     </div>
 
-    <div class="library-toolbar">
-      <input id="recipeSearch" class="search-input" type="search" placeholder="킬링보이스, 유퀴즈, 잇섭, 흑백, 그리드, Aputure 검색..." />
+    <div class="library-nav-bar">
+      <div class="collection-tabs" id="collectionTabs">
+        <button class="coll-tab active" data-collection="all" type="button">전체</button>
+        <button class="coll-tab" data-collection="profile_image" type="button">프로필 · 이미지</button>
+        <button class="coll-tab" data-collection="photo_pro" type="button">화보 · 상업</button>
+        <button class="coll-tab" data-collection="korean_hit" type="button">인기 콘텐츠</button>
+        <button class="coll-tab" data-collection="interview" type="button">인터뷰 · 유튜브</button>
+        <button class="coll-tab" data-collection="portrait" type="button">인물 · 룩북</button>
+        <button class="coll-tab" data-collection="cinema_prod" type="button">시네마 · 제품</button>
+      </div>
       <div id="recipeFilters" class="filter-chips">
         <button class="filter-chip active" data-tag="all" type="button">전체</button>
-        <button class="filter-chip" data-tag="영상용" type="button">VIDEO</button>
         <button class="filter-chip" data-tag="사진용" type="button">PHOTO</button>
-        <button class="filter-chip" data-tag="풀샷/전신" type="button">풀샷/전신</button>
+        <button class="filter-chip" data-tag="영상용" type="button">VIDEO</button>
+        <button class="filter-chip" data-tag="풀샷/전신" type="button">풀샷</button>
         <button class="filter-chip" data-tag="로우키" type="button">로우키</button>
         <button class="filter-chip" data-tag="하이키" type="button">하이키</button>
       </div>
@@ -487,24 +487,18 @@
 
   <!-- ================= MY ARCHIVE VIEW ================= -->
   <section id="archiveView" class="library-view" hidden>
-    <div class="library-header">
-      <div>
-        <div class="eyebrow">PERSONAL LIGHTING ARCHIVE</div>
-        <h1>내 촬영 조명 아카이브</h1>
-        <p class="library-subtitle">
-          직접 만든 조명 세팅과 실제 현장 촬영 사진을 차곡차곡 보관하고, JSON 파일로 백업하거나 팀원과 공유하세요.
-        </p>
+    <div class="library-header compact">
+      <div class="library-title-group">
+        <h1>내 아카이브</h1>
+        <span class="library-inline-desc">직접 만든 조명 세팅과 현장 사진을 보관하고 JSON으로 백업하세요.</span>
       </div>
       <div class="archive-header-actions">
+        <input id="archiveSearch" class="search-input compact-search" type="search" placeholder="내 세팅 검색..." />
         <button id="btnExportJson" class="btn btn-ghost" type="button">JSON 백업</button>
-        <button id="btnImportJson" class="btn btn-ghost" type="button">JSON 불러오기</button>
+        <button id="btnImportJson" class="btn btn-ghost" type="button">불러오기</button>
         <input id="importJsonFile" type="file" accept=".json" hidden />
         <button id="btnArchiveSaveInline" class="btn btn-accent" type="button">+ 현재 스튜디오 저장</button>
       </div>
-    </div>
-
-    <div class="library-toolbar">
-      <input id="archiveSearch" class="search-input" type="search" placeholder="내 아카이브 검색..." />
     </div>
 
     <div id="archiveGrid" class="archive-grid"></div>
@@ -590,16 +584,16 @@
           </div>
         </div>
 
-        <div id="detailExifStrip" class="exif-strip"></div>
+        <div id="detailExifStrip" class="exif-grid"></div>
 
         <div class="detail-columns">
           <div>
-            <h3 class="detail-subhead">사용 조명 &amp; 장비 셋리스트</h3>
+            <h3 class="detail-subhead">조명 배치 &amp; 장비</h3>
             <div id="detailLightsTable" class="detail-lights-list"></div>
           </div>
           <div>
-            <h3 class="detail-subhead">핵심 공식 &amp; 촬영 포인트</h3>
-            <p id="detailNotes" class="detail-notes"></p>
+            <h3 class="detail-subhead">세팅 포인트</h3>
+            <div id="detailNotes" class="detail-notes"></div>
             <div id="detailBudgetTip" class="budget-tip-box" hidden></div>
             <div class="attach-photo-box">
               <label for="detailAttachPhotoInput" class="btn btn-ghost btn-sm">실제 촬영 사진 첨부/교체</label>

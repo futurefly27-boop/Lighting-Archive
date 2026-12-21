@@ -663,6 +663,14 @@ function getItemTopviewImg(item) {
   return renderTopviewDataUrl(item, 360, 250);
 }
 
+function getShortSummary(notes = "") {
+  const clean = (notes || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "커스텀 조명 세팅";
+  // Pick first clean sentence or clause without awkward exclamation noise
+  const first = clean.split(/(?<=[.!?])\s+/)[0] || clean;
+  return first.length > 68 ? `${first.slice(0, 66).trim()}…` : first;
+}
+
 function buildCardElement(item) {
   const card = document.createElement("article");
   card.className = "archive-card";
@@ -671,35 +679,31 @@ function buildCardElement(item) {
   const topviewSrc = getItemTopviewImg(item);
   const c = item.camera;
   const mediaKind = item.media || ((item.tags || []).includes("영상용") ? "video" : "photo");
-  const mediaBadge =
-    mediaKind === "video"
-      ? `<span class="media-mini-pill video">VIDEO</span>`
-      : `<span class="media-mini-pill photo">PHOTO</span>`;
+  const mediaLabel = mediaKind === "video" ? "VIDEO" : "PHOTO";
+  const shotLabel = item.shotSize ? SHOT_SIZES[item.shotSize]?.short || item.shotSize : "";
+  const angleLabel = c.angle && c.angle !== "eye" ? CAMERA_ANGLES[c.angle]?.short || "" : "";
+  const bgLabel = item.backdrop ? BACKDROP_COLORS[item.backdrop]?.label || item.backdrop : "";
+  const specParts = [
+    shotLabel,
+    angleLabel,
+    bgLabel,
+    `${c.focal}mm f/${c.aperture}`,
+    c.monochrome ? "B&W" : "",
+  ].filter(Boolean);
 
   card.innerHTML = `
     <div class="archive-card-media">
       <img src="${resultSrc}" alt="${escapeHtml(item.title)} 결과물" loading="lazy" />
       <img src="${topviewSrc}" alt="${escapeHtml(item.title)} 탑뷰 배치도" loading="lazy" />
+      <span class="card-media-badge ${mediaKind}">${mediaLabel} · ${item.lights.length}L</span>
     </div>
     <div class="archive-card-body">
-      <div class="archive-card-eyebrow-row">
-        <div class="archive-situation">${escapeHtml(item.situation || "커스텀 조명 세팅")}</div>
-        ${mediaBadge}
-      </div>
       <div class="archive-card-title-row">
         <div class="archive-card-title">${escapeHtml(item.title)}</div>
-        <span class="archive-light-count">${item.lights.length}L</span>
+        ${item.contrastRatio ? `<span class="card-ratio-text">${escapeHtml(item.contrastRatio)}</span>` : ""}
       </div>
-      <div class="card-tags">
-        ${item.contrastRatio ? `<span class="tag-pill ratio-pill">대비 ${escapeHtml(item.contrastRatio)}</span>` : ""}
-        ${item.shotSize ? `<span class="tag-pill">${SHOT_SIZES[item.shotSize]?.short || item.shotSize}</span>` : ""}
-        ${c.angle && c.angle !== "eye" ? `<span class="tag-pill ref-pill">${CAMERA_ANGLES[c.angle]?.short || c.angle}</span>` : ""}
-        ${item.backdrop ? `<span class="tag-pill">${BACKDROP_COLORS[item.backdrop]?.label || item.backdrop}</span>` : ""}
-      </div>
-      <div class="archive-card-exif">
-        ${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso} · ${c.kelvin}K${c.monochrome ? " · B&W" : ""}
-      </div>
-      <p class="archive-card-notes">${escapeHtml(item.notes || "메모 없음")}</p>
+      <div class="archive-card-specs">${escapeHtml(specParts.join(" · "))}</div>
+      <p class="archive-card-notes">${escapeHtml(getShortSummary(item.notes))}</p>
     </div>
   `;
 
@@ -768,17 +772,19 @@ function renderMyArchiveGrid() {
 // ================= DETAIL MODAL =================
 function openDetailModal(item) {
   activeDetailItem = item;
-  els.detailSituation.textContent = item.situation
-    ? `${item.situation}${item.contrastRatio ? ` · 대비비 ${item.contrastRatio}` : ""}`
-    : "CUSTOM STUDIO SETUP";
+  const c = item.camera;
+  const mediaKind = item.media || ((item.tags || []).includes("영상용") ? "video" : "photo");
+  els.detailSituation.textContent = item.situation || "CUSTOM STUDIO SETUP";
   els.detailTitle.textContent = item.title;
   els.detailTags.innerHTML = [
-    item.media === "video"
+    mediaKind === "video"
       ? `<span class="media-mini-pill video">VIDEO</span>`
       : `<span class="media-mini-pill photo">PHOTO</span>`,
     item.contrastRatio ? `<span class="tag-pill ratio-pill">대비 ${escapeHtml(item.contrastRatio)}</span>` : "",
     item.shotSize ? `<span class="tag-pill">${SHOT_SIZES[item.shotSize]?.short || item.shotSize}</span>` : "",
-    ...(item.tags || []).map((t) => `<span class="tag-pill">${escapeHtml(t)}</span>`),
+    `<span class="tag-pill">${item.lights.length}등 세팅</span>`,
+    c.monochrome ? `<span class="tag-pill">B&amp;W</span>` : "",
+    c.proMist ? `<span class="tag-pill">Pro-Mist</span>` : "",
   ]
     .filter(Boolean)
     .join("");
@@ -786,18 +792,25 @@ function openDetailModal(item) {
   els.detailResultImg.src = getItemResultPhoto(item);
   els.detailTopviewImg.src = getItemTopviewImg(item);
 
-  const c = item.camera;
+  const bgColorName = BACKDROP_COLORS[item.backdrop]?.label || item.backdrop || "기본";
+  const bgStyleName = BACKDROP_STYLES[item.backdropStyle || "matte"]?.short || "매트";
   els.detailExifStrip.innerHTML = `
-    <span class="exif-chip">앵글 <strong>${CAMERA_ANGLES[c.angle || "eye"]?.short || "아이레벨"}</strong></span>
-    <span class="exif-chip">비율 <strong>${c.aspect}</strong></span>
-    <span class="exif-chip">화각 <strong>${c.focal}mm</strong></span>
-    <span class="exif-chip">조리개 <strong>f/${c.aperture}</strong></span>
-    <span class="exif-chip">셔터 <strong>1/${c.shutter}s</strong></span>
-    <span class="exif-chip">감도 <strong>ISO ${c.iso}</strong></span>
-    <span class="exif-chip">WB <strong>${c.kelvin}K</strong></span>
-    <span class="exif-chip">필터 <strong>ND ${c.nd}</strong></span>
-    ${c.monochrome ? `<span class="exif-chip"><strong>B&amp;W</strong></span>` : ""}
-    <span class="exif-chip">배경 <strong>${BACKDROP_COLORS[item.backdrop]?.label || item.backdrop}</strong></span>
+    <div class="exif-cell">
+      <span class="exif-k">렌즈 · 앵글</span>
+      <span class="exif-v">${c.focal}mm · ${CAMERA_ANGLES[c.angle || "eye"]?.short || "정면"}</span>
+    </div>
+    <div class="exif-cell">
+      <span class="exif-k">노출 세팅</span>
+      <span class="exif-v">f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso}</span>
+    </div>
+    <div class="exif-cell">
+      <span class="exif-k">색온도 · 비율</span>
+      <span class="exif-v">${c.kelvin}K · ${c.aspect}${c.nd ? ` · ND${c.nd}` : ""}</span>
+    </div>
+    <div class="exif-cell">
+      <span class="exif-k">배경</span>
+      <span class="exif-v">${escapeHtml(bgColorName)} (${escapeHtml(bgStyleName)})</span>
+    </div>
   `;
 
   els.detailLightsTable.innerHTML = item.lights
@@ -809,19 +822,29 @@ function openDetailModal(item) {
       const deg = Math.round(Math.abs((Math.atan2(l.x, l.z) * 180) / Math.PI));
       return `
         <div class="detail-light-row">
-          <strong>[${escapeHtml(l.role)}]</strong> ${escapeHtml(l.name)} <span class="muted">(${escapeHtml(m.brand)} ${escapeHtml(m.model)})</span><br />
-          <span class="muted">${shaper} · ${diff} · ${l.power}${m.unit} · ${l.kelvin}K · 거리 ${dist}m · ${deg}° · 높이 ${l.y}m</span>
+          <div class="detail-light-head">
+            <span class="detail-role-tag">${escapeHtml(l.role)}</span>
+            <span class="detail-light-name">${escapeHtml(m.brand)} ${escapeHtml(m.model)}</span>
+            <span class="detail-light-power">${l.power}${m.unit} · ${l.kelvin}K</span>
+          </div>
+          <div class="detail-light-meta">${shaper} · ${diff} · 거리 ${dist}m · ${deg}° · 높이 ${l.y}m</div>
         </div>
       `;
     })
     .join("");
 
-  els.detailNotes.textContent = [
-    item.reference ? `[참고 공식] ${item.reference}` : "",
-    item.notes || "작성된 촬영 메모가 없습니다.",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  // Format notes cleanly into readable bullet points + optional reference line
+  const rawSentences = (item.notes || "작성된 촬영 메모가 없습니다.")
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const bulletsHtml = rawSentences
+    .map((s) => `<li>${escapeHtml(s)}</li>`)
+    .join("");
+  const refHtml = item.reference
+    ? `<div class="detail-ref-line"><span class="detail-ref-k">참고</span> ${escapeHtml(item.reference)}</div>`
+    : "";
+  els.detailNotes.innerHTML = `<ul class="detail-notes-list">${bulletsHtml}</ul>${refHtml}`;
 
   if (item.budgetTip) {
     els.detailBudgetTip.textContent = item.budgetTip;
