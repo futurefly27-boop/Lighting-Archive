@@ -706,9 +706,8 @@ function formatLightPowerLabel(light, model) {
 
 function renderSetlist() {
   const c = state.camera;
-  const mediaLabel = state.media === "video" ? `${c.fps || 30}fps` : "PHOTO";
   const angleShort = CAMERA_ANGLES[c.angle || "eye"]?.short || "정면";
-  els.setlistCamSummary.textContent = `${mediaLabel} · ${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso} · ${angleShort}`;
+  els.setlistCamSummary.textContent = `${c.focal}mm · f/${c.aperture} · 1/${c.shutter}s · ISO ${c.iso} · ${angleShort}`;
 
   const bgSpec = BACKDROP_COLORS[state.backdrop];
   if (els.setlistBgSwatch) {
